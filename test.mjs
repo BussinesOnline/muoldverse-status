@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { evaluate, measure, appendRun, TARGETS } from './probe.mjs';
+process.env.PROBE_RETRY_MS = '1';
+const env = (p, sig = 'c2ln') => JSON.stringify({ payload: Buffer.from(JSON.stringify(p)).toString('base64'), signature: sig });
+const man = TARGETS.find((t) => t.id === 'manifest'), page = TARGETS.find((t) => t.id === 'site'), pat = TARGETS.find((t) => t.id === 'patch');
+assert.equal(evaluate(page, { status: 200, ms: 50 }).ok, true);
+assert.equal(evaluate(page, { status: 502, ms: 50 }).ok, false);
+assert.equal(evaluate(pat, { status: 403, ms: 50 }).ok, true);
+assert.equal(evaluate(pat, { status: 503, ms: 50 }).ok, false);
+assert.equal(evaluate(page, { error: 'TIMEOUT', ms: 10000 }).error, 'TIMEOUT');
+const good = evaluate(man, { status: 200, ms: 5, body: '﻿' + env({ version: '1.0.41', monotonic_seq: 52 }) });
+assert.ok(good.ok && good.seq === 52 && good.version === '1.0.41');
+assert.equal(evaluate(man, { status: 200, ms: 5, body: env({ version: '1', monotonic_seq: 0 }) }).ok, false);
+assert.equal(evaluate(man, { status: 200, ms: 5, body: env({ version: '1', monotonic_seq: 3 }, '') }).ok, false);
+assert.equal(evaluate(man, { status: 200, ms: 5, body: 'oops' }).error, 'MANIFEST_INVALID');
+assert.equal(evaluate(page, { status: 200, ms: 5, certDays: -1 }).error, 'TLS_EXPIRED');
+let calls = 0;
+const flaky = async () => (++calls === 1 ? { error: 'ECONNRESET', ms: 1 } : { status: 200, ms: 7 });
+assert.equal((await measure(page, flaky)).ok, true); assert.equal(calls, 2);              // retry absorbs a single hiccup
+calls = 0; assert.equal((await measure(page, async () => { calls++; return { status: 500, ms: 1 }; })).ok, false); assert.equal(calls, 2);
+let h = null; for (let i = 0; i < 120; i++) h = appendRun(h, { at: `t${i}`, results: {} });
+assert.equal(h.runs.length, 96); assert.equal(h.runs[0].at, 't24');
+console.log('probe tests OK');
