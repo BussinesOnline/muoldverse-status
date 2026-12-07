@@ -21,3 +21,26 @@ calls = 0; assert.equal((await measure(page, async () => { calls++; return { sta
 let h = null; for (let i = 0; i < 120; i++) h = appendRun(h, { at: `t${i}`, results: {} });
 assert.equal(h.runs.length, 96); assert.equal(h.runs[0].at, 't24');
 console.log('probe tests OK');
+// ---- alerta de VPS total
+import { decide, main as alertMain } from './alert.mjs';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+const T = Date.now();
+const run = (minAgo, game, ssh) => ({ at: new Date(T - minAgo * 60000).toISOString(), results: { game: { ok: game }, ssh: { ok: ssh } } });
+assert.equal(decide({ runs: [run(60, true, true), run(30, true, true), run(2, true, true)] }, {}, T).action, null);
+assert.equal(decide({ runs: [run(60, true, true), run(30, false, false), run(2, true, false)] }, {}, T).action, null, 'one side only is not a total outage');
+assert.equal(decide({ runs: [run(60, true, true), run(30, false, false)] }, {}, T).action, null, 'a single failed run is not enough');
+const d = decide({ runs: [run(60, true, true), run(31, false, false), run(2, false, false)] }, {}, T);
+assert.equal(d.action, 'down'); assert.equal(d.state.vps_down, true);
+assert.equal(decide({ runs: [run(31, false, false), run(2, false, false)] }, d.state, T).action, null, 'no repeated alert');
+assert.equal(decide({ runs: [run(60, false, false), run(2, true, false)] }, d.state, T).action, 'recovered');
+assert.equal(decide({ runs: [run(400, false, false), run(370, false, false)] }, {}, T).action, null, 'stale measurements never alert');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'al-')); const hf = path.join(tmp, 'h.json'), sf = path.join(tmp, 's.json');
+fs.writeFileSync(hf, JSON.stringify({ runs: [run(31, false, false), run(2, false, false)] }));
+const sent = []; const fakeSend = async (u, p) => { sent.push(p.content); return true; };
+assert.equal(await alertMain(hf, sf, '', fakeSend), null); assert.equal(sent.length, 0);          // sem segredo: nada é enviado
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend), 'down'); assert.equal(sent.length, 1);
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend), null); assert.equal(sent.length, 1);   // sem repetição
+assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');
+const failing = async () => false; fs.rmSync(sf);
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps state so it retries');
+console.log('alert tests OK');

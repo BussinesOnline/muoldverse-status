@@ -1,6 +1,7 @@
 // Sonda externa de disponibilidade do MU OLDVERSE. Só consulta URLs públicas; não usa segredos.
 // Uso: node probe.mjs <arquivo-de-historico.json> [--targets=<json>]  (grava o mesmo arquivo)
 import https from 'node:https';
+import net from 'node:net';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -8,10 +9,24 @@ export const TARGETS = [
   { id: 'site', label: 'Portal (muoldverse.com)', url: 'https://muoldverse.com/', kind: 'page' },
   { id: 'patch', label: 'Distribuição (patch.muoldverse.com)', url: 'https://patch.muoldverse.com/', kind: 'reachable' },
   { id: 'manifest', label: 'Manifesto de releases', url: 'https://patch.muoldverse.com/manifest.json', kind: 'manifest' },
+  // Conexão TCP simples (sem enviar dados) nas portas públicas do jogo e do acesso à VPS: as duas fora juntas indicam a VPS inteira fora.
+  { id: 'game', label: 'Porta do jogo (ConnectServer)', host: '158.69.190.104', port: 44515, kind: 'tcp' },
+  { id: 'ssh', label: 'Acesso à VPS (porta 22)', host: '158.69.190.104', port: 22, kind: 'tcp' },
 ];
 export const KEEP = 96;          // 48 h a cada 30 min
 export const TIMEOUT_MS = 10000;
 const MAX_BODY = 262144;          // nunca baixa mais de 256 KB: instaladores completos não são consultados
+
+export function tcpOnce(target, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const t0 = Date.now(); let settled = false;
+    const done = (r) => { if (!settled) { settled = true; sock.destroy(); resolve({ ms: Date.now() - t0, ...r }); } };
+    const sock = net.connect({ host: target.host, port: target.port, timeout: timeoutMs });
+    sock.on('connect', () => done({ connected: true }));
+    sock.on('timeout', () => done({ error: 'TIMEOUT' }));
+    sock.on('error', (e) => done({ error: e.code || 'ERR' }));
+  });
+}
 
 export function fetchOnce(url, timeoutMs = TIMEOUT_MS) {
   return new Promise((resolve) => {
@@ -34,6 +49,7 @@ export function fetchOnce(url, timeoutMs = TIMEOUT_MS) {
 export function evaluate(target, r) {
   const out = { ok: false, status: r.status ?? null, ms: r.ms, tls_days: r.certDays ?? null };
   if (r.error) { out.error = r.error; return out; }
+  if (target.kind === 'tcp') { out.ok = r.connected === true; if (!out.ok) out.error = 'NO_CONNECT'; return out; }
   if (target.kind === 'page') out.ok = r.status >= 200 && r.status < 400;
   else if (target.kind === 'reachable') out.ok = r.status < 500;          // 403/404 sem listagem é o esperado
   else if (target.kind === 'manifest') {
@@ -50,10 +66,10 @@ export function evaluate(target, r) {
   return out;
 }
 
-export async function measure(target, fetcher = fetchOnce) {
+export async function measure(target, fetcher = defaultFetch) {
   let last;
   for (let i = 0; i < 2; i++) {                     // uma nova tentativa após 3 s evita falso alarme de um soluço
-    last = evaluate(target, await fetcher(target.url));
+    last = evaluate(target, await fetcher(target.kind === 'tcp' ? target : target.url));
     if (last.ok) return last;
     if (i === 0) await new Promise((r) => setTimeout(r, process.env.PROBE_RETRY_MS ? Number(process.env.PROBE_RETRY_MS) : 3000));
   }
@@ -66,7 +82,9 @@ export function appendRun(history, run, keep = KEEP) {
   return { schema: 1, interval_minutes: 30, runs: runs.slice(-keep) };
 }
 
-export async function main(file, targets = TARGETS, fetcher = fetchOnce) {
+export const defaultFetch = (x) => (typeof x === 'object' ? tcpOnce(x) : fetchOnce(x));
+
+export async function main(file, targets = TARGETS, fetcher = defaultFetch) {
   let history = null;
   try { history = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* primeira execução */ }
   const results = {};

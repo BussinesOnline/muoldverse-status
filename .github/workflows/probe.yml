@@ -5,7 +5,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: ['probe.mjs', 'test.mjs', '.github/workflows/probe.yml']
+    paths: ['probe.mjs', 'alert.mjs', 'test.mjs', '.github/workflows/probe.yml']
 permissions:
   contents: write                # só para gravar o ramo "data" (token do próprio workflow; nenhum segredo)
 concurrency:
@@ -23,13 +23,20 @@ jobs:
         run: node test.mjs
       - name: Restore history (branch data)
         run: |
-          git fetch --depth=1 origin data 2>/dev/null && git show FETCH_HEAD:availability.json > availability.json || echo "sem histórico: primeira execução"
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git show FETCH_HEAD:availability.json > availability.json || true
+            git show FETCH_HEAD:alert-state.json > alert-state.json 2>/dev/null || true
+          else echo "sem histórico: primeira execução"; fi
       - name: Probe
         run: node probe.mjs availability.json
+      - name: Alerta de VPS inacessível (só se o segredo existir)
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: node alert.mjs availability.json alert-state.json
       - name: Publish (single-commit branch, no history growth)
         run: |
           set -e
-          d=$(mktemp -d); cp availability.json "$d/"; cd "$d"
+          d=$(mktemp -d); cp availability.json "$d/"; [ -f alert-state.json ] && cp alert-state.json "$d/"; cd "$d"
           git init -q -b data; git config user.name "status-probe"; git config user.email "status-probe@users.noreply.github.com"
-          git add availability.json; git commit -qm "probe $(date -u +%FT%TZ)"
+          git add .; git commit -qm "probe $(date -u +%FT%TZ)"
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
