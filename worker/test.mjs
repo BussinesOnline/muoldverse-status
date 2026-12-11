@@ -104,8 +104,9 @@ env.PROBE_KV.m.set('availability.json', before);
 // PROBE_TARGETS: válida troca os endereços medidos; inválida é ignorada com aviso e mede os alvos padrão
 {
   const local = TARGETS.map((x) => (x.kind === 'tcp' ? { id: x.id, kind: 'tcp', host: '127.0.0.1', port: 1 } : { id: x.id, kind: x.kind, url: x.url }));
-  const asked = []; const rec = async (x) => { asked.push(typeof x === 'object' ? `${x.host}:${x.port}` : x); return healthy(x); };
-  await runProbe({ PROBE_KV: kv(), PROBE_TARGETS: JSON.stringify(local) }, { fetcher: rec, now: () => t, retryMs: 0 });
+  const warn = []; const asked = []; const rec = async (x) => { asked.push(typeof x === 'object' ? `${x.host}:${x.port}` : x); return healthy(x); };
+  await runProbe({ PROBE_KV: kv(), PROBE_TARGETS: JSON.stringify(local) }, { fetcher: rec, now: () => t, retryMs: 0, log: (m) => warn.push(m) });
+  assert.equal(warn.length, 1, 'lista configurada válida também é avisada no log a cada rodada');
   assert.ok(asked.includes('127.0.0.1:1') && !asked.some((a) => a.startsWith('158.69')), 'portas TCP apontadas para o endereço configurado');
   asked.length = 0; const logs = [];
   const r2 = await runProbe({ PROBE_KV: kv(), PROBE_TARGETS: '[{"id":"site"}]' }, { fetcher: rec, now: () => t, retryMs: 0, log: (m) => logs.push(m) });
@@ -125,5 +126,22 @@ env.PROBE_KV.m.set('availability.json', before);
   assert.equal(checkConfig(ready + '\n[vars]\nDISCORD_WEBHOOK_URL = "https://x.invalid/h"\n').length, 1);
   assert.equal(checkConfig(ready + '\n[vars]\nPROBE_TARGETS = "[]"\n').length, 1);
   assert.equal(checkConfig(ready, ['worker/.dev.vars']).length, 1);
+  assert.equal(checkConfig(ready + '\n[vars]\n"DISCORD_WEBHOOK_URL" = "x"\n').length, 1, 'chave entre aspas');
+  assert.equal(checkConfig(ready + '\nvars = { PROBE_TARGETS = "[]" }\n').length, 1, 'tabela inline');
+  assert.equal(checkConfig(ready + '\n[[env.prod.kv_namespaces]]\nbinding = "PROBE_KV"\nid = "x"\n').length, 1, 'ambiente extra');
+  assert.deepEqual(checkConfig(ready.replace(`"${id}"`, `'${id}'`)), [], 'id entre aspas simples');
+  assert.deepEqual(checkConfig(ready, ['README.md', '.env.example', 'worker/.envrc']), [], 'modelos e .envrc não são valores locais');
+  assert.equal(checkConfig(ready, ['.env', 'worker/.env.local', 'worker/.dev.vars.prod']).length, 3);
+}
+
+// sem o segredo o Worker não é o dono do alerta: descarta estado antigo (sem falsa recuperação quando voltar a ser)
+{
+  const e = { PROBE_KV: kv() }; e.PROBE_KV.delete = async (k) => { e.PROBE_KV.m.delete(k); };
+  e.PROBE_KV.m.set('alert-state.json', JSON.stringify({ vps_down: true, since: 'antigo' }));
+  await runProbe(e, { fetcher: healthy, now: () => (t += 600000), retryMs: 0 });
+  assert.equal(e.PROBE_KV.m.has('alert-state.json'), false);
+  e.DISCORD_WEBHOOK_URL = 'https://x.invalid/hook'; const got = [];
+  assert.equal((await runProbe(e, { fetcher: healthy, now: () => (t += 600000), send: async (_u, p) => { got.push(p); return true; }, retryMs: 0 })).alert, null, 'sem falsa recuperação');
+  assert.equal(got.length, 0);
 }
 console.log('worker tests OK');

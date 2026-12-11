@@ -15,7 +15,8 @@ Para a mesma queda nunca ser avisada duas vezes, só uma fonte envia, escolhida 
 | ausente, vazia ou qualquer valor diferente de `github` (**padrão**) | Cloudflare Worker (segredo `DISCORD_WEBHOOK_URL` do Worker) | mede e publica, **não envia** e não grava estado |
 | `github` | runner do GitHub (segredo `DISCORD_WEBHOOK_URL` do repositório) | envia; remova antes o segredo do Worker (`npx wrangler@4 secret delete DISCORD_WEBHOOK_URL`) |
 
-A regra está em `alertOwner()` (`core.mjs`) e é testada em `test.mjs`. Os segredos nunca são gravados em arquivo, log ou ramo.
+A regra está em `alertOwner()` (`core.mjs`) e é testada em `test.mjs`. Quem não é dono descarta o próprio estado: o runner apaga o `alert-state.json` e o Worker sem segredo apaga a chave do KV.
+Assim, ao voltar a ser dono, nenhum dos dois manda falsa recuperação a partir de um "VPS fora" antigo. Os segredos nunca são gravados em arquivo, log ou ramo.
 
 ## Worker (fonte principal desde 12/2026)
 O evento `schedule` do GitHub Actions é "melhor esforço": entre 07/12 e 11/12/2026 disparou só 8 de cerca de 211 horários
@@ -32,7 +33,7 @@ principal saiu do GitHub e foi para um **Cloudflare Worker com Cron Trigger** (`
   O Worker é o dono padrão do alerta; o runner do GitHub não envia nada sem `ALERT_OWNER=github` (seção acima).
 - O estado do alerta só é gravado quando um aviso sai (1 escrita de KV por rodada no caso normal: o histórico).
 - `PROBE_TARGETS` (opcional, só para teste local em `.dev.vars`): lista JSON com os mesmos 5 ids e tipos de `TARGETS`,
-  URLs só `https://`, host e porta válidos. Valor inválido é ignorado com aviso no log e vale a lista padrão.
+  URLs só `https://`, host (nome DNS ou IPv4) e porta válidos. Valor inválido é ignorado com aviso no log e vale a lista padrão; valor válido também gera aviso a cada rodada.
   `worker/preflight.mjs` recusa o deploy se ela estiver no `wrangler.toml`.
 - "2 medições seguidas" passa a significar cerca de 20 min (antes, cerca de 60 min, quando o GitHub disparava): queda real é detectada mais cedo.
 - Se a leitura do KV falhar, a rodada falha sem gravar nada: o histórico de 48 h e o estado do alerta nunca são zerados por um erro passageiro.

@@ -7,7 +7,7 @@
 // opcional PROBE_TARGETS (lista de alvos validada por resolveTargets em core.mjs; inválida é ignorada e vale a lista padrão).
 // Rotas públicas (somente leitura, sem segredos): GET /availability.json
 // Este módulo só tem a lógica (testável em Node); o ponto de entrada do runtime é index.mjs.
-import { TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets } from '../core.mjs';
+import { TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets } from '../core.mjs';
 
 export const INTERVAL_MINUTES = 10;
 export const KEEP = 288;                       // 48 h a cada 10 min (mesma janela do runner)
@@ -76,6 +76,7 @@ export async function runProbe(env, deps = {}) {
   const log = deps.log ?? ((m) => console.warn(m));
   const { targets, error: targetsError } = resolveTargets(env.PROBE_TARGETS);
   if (targetsError) log(`${targetsError}; usando a lista padrão`);
+  else if (targets !== TARGETS) log('PROBE_TARGETS ativa: alvos diferentes dos padrão (uso exclusivo de teste local)');
   const history = await readJson(env.PROBE_KV, HISTORY_KEY);
   const results = {};
   await Promise.all(targets.map(async (t) => { results[t.id] = await measure(t, fetcher, deps.retryMs ?? 3000); }));
@@ -93,6 +94,9 @@ export async function runProbe(env, deps = {}) {
       // Sem ação o estado não muda, então não há escrita (economiza a cota diária de escritas do KV).
       if (ok) await env.PROBE_KV.put(STATE_KEY, JSON.stringify(next));
     }
+  } else if ((await env.PROBE_KV.get(STATE_KEY)) !== null) {
+    // Sem o segredo o Worker não é o dono do alerta: descarta o estado para não agir sobre um "VPS fora" antigo quando voltar a ser.
+    await env.PROBE_KV.delete(STATE_KEY);
   }
   return { out, alert };
 }

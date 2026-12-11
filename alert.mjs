@@ -10,8 +10,11 @@ import { consecutiveFailures, decide, MESSAGES, sendDiscord, alertOwner, ALERT_O
 export { consecutiveFailures, decide, MESSAGES };
 
 export async function main(historyFile, stateFile, webhook, send = sendDiscord, owner = undefined) {
-  if (alertOwner(owner) !== ALERT_OWNER_GITHUB) { console.log('alerta externo é enviado pelo Cloudflare Worker (ALERT_OWNER diferente de "github"); o runner não envia'); return null; }
-  if (!webhook) { console.log('alerta externo desativado: segredo DISCORD_WEBHOOK_URL não configurado'); return null; }
+  // Sem a posse do alerta, o runner descarta o próprio estado: se um dia voltar a ser o dono, começa do zero em vez de
+  // agir sobre um "VPS fora" antigo (o que geraria uma falsa recuperação).
+  const drop = () => { if (stateFile && fs.existsSync(stateFile)) { fs.rmSync(stateFile); console.log('estado de alerta do runner descartado'); } };
+  if (alertOwner(owner) !== ALERT_OWNER_GITHUB) { drop(); console.log('alerta externo é enviado pelo Cloudflare Worker (ALERT_OWNER diferente de "github"); o runner não envia'); return null; }
+  if (!webhook) { drop(); console.log('alerta externo desativado: segredo DISCORD_WEBHOOK_URL não configurado'); return null; }
   const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
   let state = {}; try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { /* primeira execução */ }
   const { action, state: next } = decide(history, state);

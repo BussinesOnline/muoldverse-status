@@ -48,7 +48,9 @@ assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner(' GitHub 
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down'); assert.equal(sent.length, 1);
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), null); assert.equal(sent.length, 1);   // sem repetição
 assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');
-const failing = async () => false; fs.rmSync(sf);
+// runner sem a posse do alerta descarta o próprio estado (se voltar a ser o dono, não age sobre um "VPS fora" antigo)
+assert.ok(fs.existsSync(sf)); assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, undefined), null); assert.ok(!fs.existsSync(sf));
+const failing = async () => false;
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing, 'github'), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps state so it retries');
 console.log('alert tests OK');
 // ---- lista de alvos configurável (PROBE_TARGETS): validada; inválida é ignorada
@@ -66,6 +68,7 @@ bad((l) => { l.find((t) => t.id === 'site').url = 'http://muoldverse.com/'; }, '
 bad((l) => { l.find((t) => t.id === 'site').url = 'https://u:p@muoldverse.com/'; }, 'credencial na URL');
 bad((l) => { l.find((t) => t.id === 'game').port = 70000; }, 'porta fora da faixa');
 bad((l) => { l.find((t) => t.id === 'game').port = '22'; }, 'porta como texto');
-bad((l) => { l.find((t) => t.id === 'ssh').host = 'a b'; }, 'host com espaço');
+for (const host of ['a b', '...', '-', 'a..b', '-a.com', 'a-.com', '256.1.1.1', '1.2.3', '01.2.3.4', 'x'.repeat(64) + '.com']) bad((l) => { l.find((t) => t.id === 'ssh').host = host; }, `host inválido ${host}`);
+for (const host of ['158.69.190.104', 'vps.muoldverse.com', 'localhost', '0.0.0.0']) assert.equal(resolveTargets(JSON.stringify(local.map((t) => (t.id === 'ssh' ? { ...t, host } : t)))).error, null, `host válido ${host}`);
 assert.ok(resolveTargets('{nao json').error); assert.ok(resolveTargets('{}').error); assert.ok(resolveTargets('x'.repeat(5000)).error);
 console.log('targets tests OK');

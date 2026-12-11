@@ -96,10 +96,18 @@ function validHttpsUrl(s) {
   if (typeof s !== 'string' || s.length > 2048) return false;
   try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password && u.hostname.length > 0; } catch { return false; }
 }
+const isDigits = (s) => s.length > 0 && [...s].every((c) => c >= '0' && c <= '9');
+const isAlnum = (c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+function validIPv4(s) {
+  const parts = s.split('.');
+  return parts.length === 4 && parts.every((p) => isDigits(p) && p.length <= 3 && Number(p) <= 255 && (p === '0' || p[0] !== '0'));
+}
+/** Nome DNS (RFC 1123: rótulos de 1 a 63 caracteres, letras, dígitos e hífen, sem hífen nas pontas) ou IPv4. */
 function validHost(s) {
   if (typeof s !== 'string' || s.length === 0 || s.length > 253) return false;
-  for (const ch of s) if (!(ch === '.' || ch === '-' || ch === ':' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return false;
-  return true;
+  const labels = s.split('.');
+  if (labels.every(isDigits)) return validIPv4(s);
+  return labels.every((l) => l.length >= 1 && l.length <= 63 && isAlnum(l[0]) && isAlnum(l[l.length - 1]) && [...l].every((c) => isAlnum(c) || c === '-'));
 }
 /** @returns {{targets: object[], error: string|null}} error != null quando havia valor e ele foi rejeitado */
 export function resolveTargets(raw, defaults = TARGETS) {
