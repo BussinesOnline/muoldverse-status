@@ -5,7 +5,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: ['probe.mjs', 'alert.mjs', 'test.mjs', '.github/workflows/probe.yml']
+    paths: ['core.mjs', 'probe.mjs', 'alert.mjs', 'test.mjs', 'worker/**', '.github/workflows/probe.yml']
 permissions:
   contents: write                # só para gravar o ramo "data" (token do próprio workflow; nenhum segredo)
 concurrency:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: Unit tests
-        run: node test.mjs
+        run: node test.mjs && node worker/test.mjs
       - name: Restore history (branch data)
         run: |
           if git fetch --depth=1 origin data 2>/dev/null; then

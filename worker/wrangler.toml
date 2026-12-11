@@ -1,0 +1,17 @@
+# Cloudflare Worker da sonda externa (fonte principal). Deploy: ver README, seção "Worker".
+name = "muoldverse-status-probe"
+main = "index.mjs"
+compatibility_date = "2025-09-01"   # >= 2024-11-11: habilita fetch com cache: 'no-store'
+workers_dev = true
+
+[triggers]
+crons = ["*/10 * * * *"]            # UTC; a cada 10 min
+
+# Namespace KV dedicado só a esta sonda (nada de buckets de release ou de backup).
+# Criar com: npx wrangler kv namespace create PROBE_KV   e colar o id abaixo.
+[[kv_namespaces]]
+binding = "PROBE_KV"
+id = "COLE_AQUI_O_ID_DO_NAMESPACE"
+
+[observability]
+enabled = true

@@ -1,21 +1,13 @@
 // Sonda externa de disponibilidade do MU OLDVERSE. Só consulta URLs públicas; não usa segredos.
-// Uso: node probe.mjs <arquivo-de-historico.json> [--targets=<json>]  (grava o mesmo arquivo)
+// Uso: node probe.mjs <arquivo-de-historico.json>  (grava o mesmo arquivo)
+// A lógica de avaliação está em core.mjs (compartilhada com o Cloudflare Worker); aqui fica só a E/S do Node.
 import https from 'node:https';
 import net from 'node:net';
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { TARGETS, KEEP, TIMEOUT_MS, MAX_BODY, evaluate, appendRun, measure as coreMeasure } from './core.mjs';
 
-export const TARGETS = [
-  { id: 'site', label: 'Portal (muoldverse.com)', url: 'https://muoldverse.com/', kind: 'page' },
-  { id: 'patch', label: 'Distribuição (patch.muoldverse.com)', url: 'https://patch.muoldverse.com/', kind: 'reachable' },
-  { id: 'manifest', label: 'Manifesto de releases', url: 'https://patch.muoldverse.com/manifest.json', kind: 'manifest' },
-  // Conexão TCP simples (sem enviar dados) nas portas públicas do jogo e do acesso à VPS: as duas fora juntas indicam a VPS inteira fora.
-  { id: 'game', label: 'Porta do jogo (ConnectServer)', host: '158.69.190.104', port: 44515, kind: 'tcp' },
-  { id: 'ssh', label: 'Acesso à VPS (porta 22)', host: '158.69.190.104', port: 22, kind: 'tcp' },
-];
-export const KEEP = 96;          // 48 h a cada 30 min
-export const TIMEOUT_MS = 10000;
-const MAX_BODY = 262144;          // nunca baixa mais de 256 KB: instaladores completos não são consultados
+export { TARGETS, KEEP, TIMEOUT_MS, evaluate, appendRun };
 
 export function tcpOnce(target, timeoutMs = 8000) {
   return new Promise((resolve) => {
@@ -46,43 +38,11 @@ export function fetchOnce(url, timeoutMs = TIMEOUT_MS) {
   });
 }
 
-export function evaluate(target, r) {
-  const out = { ok: false, status: r.status ?? null, ms: r.ms, tls_days: r.certDays ?? null };
-  if (r.error) { out.error = r.error; return out; }
-  if (target.kind === 'tcp') { out.ok = r.connected === true; if (!out.ok) out.error = 'NO_CONNECT'; return out; }
-  if (target.kind === 'page') out.ok = r.status >= 200 && r.status < 400;
-  else if (target.kind === 'reachable') out.ok = r.status < 500;          // 403/404 sem listagem é o esperado
-  else if (target.kind === 'manifest') {
-    try {
-      const env = JSON.parse(r.body.replace(/^﻿/, ''));
-      const p = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
-      const seq = p.monotonic_seq ?? p.seq;
-      out.ok = r.status >= 200 && r.status < 300 && Number.isInteger(seq) && seq > 0 && typeof env.signature === 'string' && env.signature.length > 0;
-      if (out.ok) { out.seq = seq; out.version = p.version; } else out.error = 'MANIFEST_INVALID';
-    } catch { out.error = 'MANIFEST_INVALID'; }
-  }
-  if (!out.ok && !out.error) out.error = `HTTP_${r.status}`;
-  if (out.tls_days !== null && out.tls_days < 0) { out.ok = false; out.error = 'TLS_EXPIRED'; }
-  return out;
-}
-
-export async function measure(target, fetcher = defaultFetch) {
-  let last;
-  for (let i = 0; i < 2; i++) {                     // uma nova tentativa após 3 s evita falso alarme de um soluço
-    last = evaluate(target, await fetcher(target.kind === 'tcp' ? target : target.url));
-    if (last.ok) return last;
-    if (i === 0) await new Promise((r) => setTimeout(r, process.env.PROBE_RETRY_MS ? Number(process.env.PROBE_RETRY_MS) : 3000));
-  }
-  return last;
-}
-
-export function appendRun(history, run, keep = KEEP) {
-  const runs = Array.isArray(history?.runs) ? history.runs.filter((x) => x && x.at && x.results) : [];
-  runs.push(run);
-  return { schema: 1, interval_minutes: 30, runs: runs.slice(-keep) };
-}
-
 export const defaultFetch = (x) => (typeof x === 'object' ? tcpOnce(x) : fetchOnce(x));
+
+export function measure(target, fetcher = defaultFetch) {
+  return coreMeasure(target, fetcher, process.env.PROBE_RETRY_MS ? Number(process.env.PROBE_RETRY_MS) : 3000);
+}
 
 export async function main(file, targets = TARGETS, fetcher = defaultFetch) {
   let history = null;
