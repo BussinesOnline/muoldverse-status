@@ -1,0 +1,29 @@
+# Cloudflare Worker da sonda externa (fonte principal). Publicação: worker/PUBLICACAO.md.
+name = "muoldverse-status-probe"
+main = "index.mjs"
+compatibility_date = "2025-09-01"   # >= 2024-11-11: habilita fetch com cache: 'no-store'; >= 2024-04-03: RPC no Durable Object
+workers_dev = true
+
+[triggers]
+crons = ["*/10 * * * *"]            # UTC; a cada 10 min
+
+# Estado (histórico de 48 h e estado do alerta) num único Durable Object com armazenamento SQLite: fortemente consistente
+# e disponível no plano Free (o backend chave-valor de Durable Objects exige o plano pago; por isso só new_sqlite_classes).
+# O deploy cria a classe pela migração abaixo; não há recurso para criar antes nem id para colar.
+[[durable_objects.bindings]]
+name = "PROBE_STATE"
+class_name = "ProbeState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ProbeState"]
+
+# Dono do alerta de VPS inteira fora: "worker" (padrão) ou "github". Deve ter o mesmo valor que a variável de repositório
+# ALERT_OWNER do GitHub (ausente lá = "worker"). Trocar de dono: worker/PUBLICACAO.md, seção 5.
+# O segredo DISCORD_WEBHOOK_URL é cadastrado com `wrangler secret put` e PROBE_TARGETS é só para teste local (.dev.vars):
+# `node worker/preflight.mjs` recusa o deploy se algum dos dois aparecer aqui.
+[vars]
+ALERT_OWNER = "worker"
+
+[observability]
+enabled = true

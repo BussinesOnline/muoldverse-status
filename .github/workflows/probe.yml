@@ -5,7 +5,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: ['probe.mjs', 'alert.mjs', 'test.mjs', '.github/workflows/probe.yml']
+    paths: ['core.mjs', 'probe.mjs', 'alert.mjs', 'test.mjs', 'worker/**', '.github/workflows/probe.yml']
 permissions:
   contents: write                # só para gravar o ramo "data" (token do próprio workflow; nenhum segredo)
 concurrency:
@@ -20,17 +20,19 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: Unit tests
-        run: node test.mjs
+        run: node test.mjs && node worker/test.mjs
       - name: Restore history (branch data)
         run: |
           if git fetch --depth=1 origin data 2>/dev/null; then
             git show FETCH_HEAD:availability.json > availability.json || true
-            git show FETCH_HEAD:alert-state.json > alert-state.json 2>/dev/null || true
+            # só cria o arquivo se ele existir no ramo (sem arquivo vazio que pareça estado descartado)
+            if git show FETCH_HEAD:alert-state.json > alert-state.tmp 2>/dev/null; then mv alert-state.tmp alert-state.json; else rm -f alert-state.tmp; fi
           else echo "sem histórico: primeira execução"; fi
       - name: Probe
         run: node probe.mjs availability.json
-      - name: Alerta de VPS inacessível (só se o segredo existir)
+      - name: Alerta de VPS inacessível (só se ALERT_OWNER=github e o segredo existir; padrão é o Worker avisar)
         env:
+          ALERT_OWNER: ${{ vars.ALERT_OWNER }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: node alert.mjs availability.json alert-state.json
       - name: Publish (single-commit branch, no history growth)
