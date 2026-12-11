@@ -80,12 +80,20 @@ export function decide(history, state, now = Date.now()) {
 }
 
 // ---- quem envia o alerta de VPS inteira fora (um único dono, para nunca avisar a mesma queda duas vezes)
-// O Worker é o dono por padrão. O runner do GitHub só envia se a variável de repositório ALERT_OWNER for exatamente "github";
-// ausente, vazia ou com qualquer outro valor, o dono continua sendo o Worker e o runner não envia nada.
+// O Worker é o dono por padrão. O runner do GitHub só envia se a variável de repositório ALERT_OWNER for "github"
+// (maiúsculas e espaços nas pontas ignorados); ausente, vazia ou com outro valor, o dono continua sendo o Worker.
+// Valor preenchido que não seja "github" nem "worker" é tratado como "worker" e sinalizado por alertOwnerProblem().
 export const ALERT_OWNER_WORKER = 'worker';
 export const ALERT_OWNER_GITHUB = 'github';
 export function alertOwner(value) {
-  return value === ALERT_OWNER_GITHUB ? ALERT_OWNER_GITHUB : ALERT_OWNER_WORKER;   // comparação exata: "GitHub" ou " github" não valem
+  return normalizeOwner(value) === ALERT_OWNER_GITHUB ? ALERT_OWNER_GITHUB : ALERT_OWNER_WORKER;
+}
+const normalizeOwner = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : '');
+/** Texto do problema quando ALERT_OWNER está preenchido com valor desconhecido (provável erro de digitação); senão null. */
+export function alertOwnerProblem(value) {
+  const n = normalizeOwner(value);
+  if (n === '' || n === ALERT_OWNER_GITHUB || n === ALERT_OWNER_WORKER) return null;
+  return `ALERT_OWNER="${String(value).slice(0, 40)}" não é "github" nem "worker": tratado como "worker" (o runner não envia)`;
 }
 
 // ---- lista de alvos configurável (opcional): mesma estrutura de TARGETS, validada campo a campo.

@@ -20,7 +20,7 @@ export function parseToml(text) {
   for (const rawLine of text.split('\n')) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('[')) { const close = line.lastIndexOf(']'); table = line.slice(0, close + 1).replaceAll('[', '').replaceAll(']', '').trim(); continue; }
+    if (line.startsWith('[')) { let i = 0; while (line[i] === '[') i++; const close = line.indexOf(']', i); table = (close > i ? line.slice(i, close) : line.slice(i)).trim(); continue; }
     const eq = line.indexOf('=');
     if (eq < 0) continue;
     const key = line.slice(0, eq).trim();
@@ -32,10 +32,10 @@ export function parseToml(text) {
   return entries;
 }
 
-/** Arquivos de valores locais (segredos e alvos de teste): .dev.vars, .dev.vars.*, .env e .env.* (exceto modelos *.example). */
+/** Arquivos de valores locais (segredos e alvos de teste): .dev.vars*, .env e .env.* (exceto modelos *.example e *.sample). */
 export function isLocalValuesFile(name) {
-  if (name.endsWith('.example')) return false;
-  return name === '.dev.vars' || name.startsWith('.dev.vars.') || name === '.env' || name.startsWith('.env.');
+  if (name.endsWith('.example') || name.endsWith('.sample')) return false;
+  return name.startsWith('.dev.vars') || name === '.env' || name.startsWith('.env.');
 }
 
 /** O Wrangler 4 também aceita wrangler.json/.jsonc; se existirem, o preflight do .toml não valeria para o deploy. */

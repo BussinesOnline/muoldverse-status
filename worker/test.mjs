@@ -115,31 +115,45 @@ env.PROBE_KV.m.set('availability.json', before);
 }
 
 // preflight do deploy: recusa o marcador do KV, segredo ou alvos de teste no wrangler.toml e .dev.vars versionado
+// (usa uma cópia de modelo, não o wrangler.toml do repositório: o teste continua valendo depois que o id real for colado)
 {
-  const fs = await import('node:fs');
-  const real = fs.readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
-  assert.ok(checkConfig(real).some((p) => p.includes('marcador')), 'wrangler.toml do repositório ainda tem o marcador: deploy recusado');
+  const fs = await import('node:fs'); const os = await import('node:os'); const pth = await import('node:path');
+  const { execFileSync, spawnSync } = await import('node:child_process'); const { fileURLToPath } = await import('node:url');
+  const template = 'name = "muoldverse-status-probe"\nmain = "index.mjs"\n\n[triggers]\ncrons = ["*/10 * * * *"]\n\n# comentário com DISCORD_WEBHOOK_URL e PROBE_TARGETS não conta\n[[kv_namespaces]]\nbinding = "PROBE_KV"\nid = "COLE_AQUI_O_ID_DO_NAMESPACE"\n';
+  assert.ok(checkConfig(template).some((p) => p.includes('marcador')), 'marcador: deploy recusado');
   const id = '0123456789abcdef0123456789abcdef';
-  const ready = real.replace('COLE_AQUI_O_ID_DO_NAMESPACE', id);
+  const ready = template.replace('COLE_AQUI_O_ID_DO_NAMESPACE', id);
   assert.deepEqual(checkConfig(ready), []);
   assert.equal(checkConfig(ready.replace(id, id.toUpperCase())).length, 1, 'id fora do formato');
   assert.equal(checkConfig(ready + '\n[vars]\nDISCORD_WEBHOOK_URL = "https://x.invalid/h"\n').length, 1);
   assert.equal(checkConfig(ready + '\n[vars]\nPROBE_TARGETS = "[]"\n').length, 1);
-  assert.equal(checkConfig(ready, ['worker/.dev.vars']).length, 1);
   assert.equal(checkConfig(ready + '\n[vars]\n"DISCORD_WEBHOOK_URL" = "x"\n').length, 1, 'chave entre aspas');
   assert.equal(checkConfig(ready + '\nvars = { PROBE_TARGETS = "[]" }\n').length, 1, 'tabela inline');
   assert.equal(checkConfig(ready + '\n[[env.prod.kv_namespaces]]\nbinding = "PROBE_KV"\nid = "x"\n').length, 1, 'ambiente extra');
   assert.deepEqual(checkConfig(ready.replace(`"${id}"`, `'${id}'`)), [], 'id entre aspas simples');
-  assert.deepEqual(checkConfig(ready, ['README.md', '.env.example', 'worker/.dev.vars.example', 'worker/.envrc']), [], 'modelos e .envrc não são valores locais');
-  assert.equal(checkConfig(ready, ['.env', 'worker/.env.local', 'worker/.dev.vars.prod', 'worker/.dev.vars']).length, 4);
-  assert.deepEqual(checkConfig(ready.replace('[[kv_namespaces]]', '[[kv_namespaces]]   # sonda')), [], 'comentário depois do cabeçalho');
+  assert.deepEqual(checkConfig(ready.replace('[[kv_namespaces]]', '[[kv_namespaces]]   # sonda [docs]')), [], 'comentário (com colchetes) depois do cabeçalho');
   assert.equal(checkConfig(ready, [], ['wrangler.jsonc']).length, 1, 'outra configuração do Wrangler presente');
-  // a CLI roda as verificações também por link simbólico (macOS: /tmp -> /private/tmp)
-  const { execFileSync } = await import('node:child_process'); const os = await import('node:os'); const pth = await import('node:path');
-  const link = pth.join(fs.mkdtempSync(pth.join(os.tmpdir(), 'pf-')), 'worker');
-  fs.symlinkSync(pth.dirname(new URL(import.meta.url).pathname), link);
-  let code = 0; try { execFileSync(process.execPath, [pth.join(link, 'preflight.mjs')], { stdio: 'pipe' }); } catch (e) { code = e.status; }
-  assert.equal(code, 1, 'preflight por link simbólico recusa o marcador (não pula as verificações)');
+  assert.deepEqual(checkConfig(ready, ['README.md', '.env.example', '.env.sample', 'worker/.dev.vars.example', 'worker/.envrc']), [], 'modelos e .envrc não são valores locais');
+  assert.equal(checkConfig(ready, ['.env', 'worker/.env.local', 'worker/.dev.vars.prod', 'worker/.dev.vars', 'worker/.dev.vars-prod']).length, 5);
+  // o wrangler.toml do repositório passa por todas as regras, exceto (enquanto o id não for colado) o marcador
+  const repoToml = fs.readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
+  assert.ok(checkConfig(repoToml).every((p) => p.includes('marcador')), 'wrangler.toml do repositório sem outros problemas');
+
+  // a CLI roda as verificações também por link simbólico (macOS: /tmp -> /private/tmp), num repositório git temporário
+  const tmp = fs.mkdtempSync(pth.join(os.tmpdir(), 'pf-'));
+  try {
+    const real = pth.join(tmp, 'repo', 'worker'); fs.mkdirSync(real, { recursive: true });
+    fs.copyFileSync(fileURLToPath(new URL('./preflight.mjs', import.meta.url)), pth.join(real, 'preflight.mjs'));
+    fs.writeFileSync(pth.join(real, 'wrangler.toml'), template);
+    execFileSync('git', ['init', '-q', pth.join(tmp, 'repo')]);
+    const link = pth.join(tmp, 'link'); fs.symlinkSync(pth.join(tmp, 'repo'), link);
+    const run = () => spawnSync(process.execPath, [pth.join(link, 'worker', 'preflight.mjs')], { encoding: 'utf8' });
+    let r = run();
+    assert.equal(r.status, 1); assert.ok(r.stderr.includes('RECUSADO') && r.stderr.includes('marcador'), 'por link simbólico as verificações rodam e recusam o marcador');
+    fs.writeFileSync(pth.join(real, 'wrangler.toml'), ready);
+    r = run();
+    assert.equal(r.status, 0, r.stderr); assert.ok(r.stdout.includes('preflight OK'));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
 // sem o segredo o Worker não é o dono do alerta: descarta estado antigo (sem falsa recuperação quando voltar a ser)

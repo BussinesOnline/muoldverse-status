@@ -23,7 +23,7 @@ assert.equal(h.runs.length, 96); assert.equal(h.runs[0].at, 't24');
 console.log('probe tests OK');
 // ---- alerta de VPS total
 import { decide, main as alertMain } from './alert.mjs';
-import { alertOwner, resolveTargets } from './core.mjs';
+import { alertOwner, alertOwnerProblem, resolveTargets } from './core.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const T = Date.now();
 const run = (minAgo, game, ssh) => ({ at: new Date(T - minAgo * 60000).toISOString(), results: { game: { ok: game }, ssh: { ok: ssh } } });
@@ -40,11 +40,13 @@ fs.writeFileSync(hf, JSON.stringify({ runs: [run(31, false, false), run(2, false
 const sent = []; const fakeSend = async (u, p) => { sent.push(p.content); return true; };
 assert.equal(await alertMain(hf, sf, '', fakeSend, 'github'), null); assert.equal(sent.length, 0);          // sem segredo: nada é enviado
 // dono do alerta: o Worker por padrão; o runner só envia com ALERT_OWNER=github (nunca duas fontes avisando a mesma queda)
-for (const owner of [undefined, '', 'worker', 'Worker', 'githubx', 'git hub', 'true', 'GitHub', ' github', 'github ']) {
+for (const owner of [undefined, '', 'worker', 'Worker', 'githubx', 'git hub', 'true', 'cloudflare']) {
   assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, owner), null, `owner ${owner} não envia pelo runner`);
 }
 assert.equal(sent.length, 0); assert.ok(!fs.existsSync(sf), 'runner sem a posse do alerta não grava estado');
-assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner('github'), 'github'); assert.equal(alertOwner(' GitHub '), 'worker'); assert.equal(alertOwner('cloudflare'), 'worker');
+assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner('github'), 'github'); assert.equal(alertOwner(' GitHub '), 'github'); assert.equal(alertOwner('cloudflare'), 'worker');
+assert.equal(alertOwnerProblem(undefined), null); assert.equal(alertOwnerProblem(''), null); assert.equal(alertOwnerProblem(' Worker'), null); assert.equal(alertOwnerProblem('GITHUB'), null);
+assert.ok(alertOwnerProblem('githb').includes('não é "github"'), 'erro de digitação é sinalizado');
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down'); assert.equal(sent.length, 1);
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), null); assert.equal(sent.length, 1);   // sem repetição
 assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');
