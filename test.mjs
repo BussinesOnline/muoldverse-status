@@ -47,6 +47,7 @@ assert.equal(sent.length, 0); assert.ok(!fs.existsSync(sf), 'runner sem a posse 
 assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner('github'), 'github'); assert.equal(alertOwner(' GitHub '), 'github'); assert.equal(alertOwner('cloudflare'), 'worker');
 assert.equal(alertOwnerProblem(undefined), null); assert.equal(alertOwnerProblem(''), null); assert.equal(alertOwnerProblem(' Worker'), null); assert.equal(alertOwnerProblem('GITHUB'), null);
 assert.ok(alertOwnerProblem('githb').includes('não é "github"'), 'erro de digitação é sinalizado');
+assert.ok(!alertOwnerProblem('x\n::add-mask::y%0A').includes('\n') && !alertOwnerProblem('x\n::add-mask::y%0A').includes('::') && !alertOwnerProblem('a%b').includes('%'), 'eco sem comandos de workflow');
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down'); assert.equal(sent.length, 1);
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), null); assert.equal(sent.length, 1);   // sem repetição
 assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');

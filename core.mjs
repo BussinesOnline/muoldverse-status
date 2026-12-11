@@ -93,7 +93,9 @@ const normalizeOwner = (v) => (typeof v === 'string' ? v.trim().toLowerCase() : 
 export function alertOwnerProblem(value) {
   const n = normalizeOwner(value);
   if (n === '' || n === ALERT_OWNER_GITHUB || n === ALERT_OWNER_WORKER) return null;
-  return `ALERT_OWNER="${String(value).slice(0, 40)}" não é "github" nem "worker": tratado como "worker" (o runner não envia)`;
+  // eco seguro para anotação do workflow: só letras, dígitos, '-' e '_' (quebra de linha, '%' e ':' viram '?')
+  const shown = [...String(value).slice(0, 40)].map((c) => ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '-' || c === '_' ? c : '?')).join('');
+  return `ALERT_OWNER="${shown}" não é "github" nem "worker": tratado como "worker" (o runner não envia)`;
 }
 
 // ---- lista de alvos configurável (opcional): mesma estrutura de TARGETS, validada campo a campo.

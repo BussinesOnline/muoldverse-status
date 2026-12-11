@@ -13,9 +13,7 @@ export { consecutiveFailures, decide, MESSAGES };
 export async function main(historyFile, stateFile, webhook, send = sendDiscord, owner = undefined) {
   // Sem a posse do alerta, o runner descarta o próprio estado: se um dia voltar a ser o dono, começa do zero em vez de
   // agir sobre um "VPS fora" antigo (o que geraria uma falsa recuperação).
-  const drop = () => { if (stateFile && fs.existsSync(stateFile)) { fs.rmSync(stateFile); console.log('estado de alerta do runner descartado'); } };
-  const problem = alertOwnerProblem(owner);
-  if (problem) console.log(`::warning title=ALERT_OWNER inválido::${problem}`);   // anotação visível no resumo do workflow
+  const drop = () => { if (stateFile && fs.existsSync(stateFile) && fs.statSync(stateFile).isFile()) { fs.rmSync(stateFile); console.log('estado de alerta do runner descartado'); } };
   if (alertOwner(owner) !== ALERT_OWNER_GITHUB) { drop(); console.log('alerta externo é enviado pelo Cloudflare Worker (ALERT_OWNER diferente de "github"); o runner não envia'); return null; }
   if (!webhook) { drop(); console.log('alerta externo desativado: segredo DISCORD_WEBHOOK_URL não configurado'); return null; }
   const history = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
@@ -30,6 +28,8 @@ export async function main(historyFile, stateFile, webhook, send = sendDiscord, 
 }
 
 if (import.meta.url === pathToFileURL(process.argv[2] ? process.argv[1] : '').href) {
+  const problem = alertOwnerProblem(process.env.ALERT_OWNER);
+  if (problem) console.log(`::warning title=ALERT_OWNER inválido::${problem}`);   // anotação visível no resumo do workflow (só na CLI)
   const res = await main(process.argv[2], process.argv[3], process.env.DISCORD_WEBHOOK_URL, sendDiscord, process.env.ALERT_OWNER);
   console.log('alerta:', res ?? 'nenhum');
 }
