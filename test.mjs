@@ -23,6 +23,7 @@ assert.equal(h.runs.length, 96); assert.equal(h.runs[0].at, 't24');
 console.log('probe tests OK');
 // ---- alerta de VPS total
 import { decide, main as alertMain } from './alert.mjs';
+import { alertOwner, resolveTargets } from './core.mjs';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const T = Date.now();
 const run = (minAgo, game, ssh) => ({ at: new Date(T - minAgo * 60000).toISOString(), results: { game: { ok: game }, ssh: { ok: ssh } } });
@@ -37,10 +38,34 @@ assert.equal(decide({ runs: [run(400, false, false), run(370, false, false)] }, 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'al-')); const hf = path.join(tmp, 'h.json'), sf = path.join(tmp, 's.json');
 fs.writeFileSync(hf, JSON.stringify({ runs: [run(31, false, false), run(2, false, false)] }));
 const sent = []; const fakeSend = async (u, p) => { sent.push(p.content); return true; };
-assert.equal(await alertMain(hf, sf, '', fakeSend), null); assert.equal(sent.length, 0);          // sem segredo: nada é enviado
-assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend), 'down'); assert.equal(sent.length, 1);
-assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend), null); assert.equal(sent.length, 1);   // sem repetição
+assert.equal(await alertMain(hf, sf, '', fakeSend, 'github'), null); assert.equal(sent.length, 0);          // sem segredo: nada é enviado
+// dono do alerta: o Worker por padrão; o runner só envia com ALERT_OWNER=github (nunca duas fontes avisando a mesma queda)
+for (const owner of [undefined, '', 'worker', 'Worker', 'githubx', 'git hub', 'true']) {
+  assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, owner), null, `owner ${owner} não envia pelo runner`);
+}
+assert.equal(sent.length, 0); assert.ok(!fs.existsSync(sf), 'runner sem a posse do alerta não grava estado');
+assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner(' GitHub '), 'github'); assert.equal(alertOwner('cloudflare'), 'worker');
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down'); assert.equal(sent.length, 1);
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), null); assert.equal(sent.length, 1);   // sem repetição
 assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');
 const failing = async () => false; fs.rmSync(sf);
-assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps state so it retries');
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing, 'github'), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps state so it retries');
 console.log('alert tests OK');
+// ---- lista de alvos configurável (PROBE_TARGETS): validada; inválida é ignorada
+const def = TARGETS.map((t) => ({ ...t }));
+assert.equal(resolveTargets(undefined).targets, TARGETS); assert.equal(resolveTargets('').error, null);
+const local = def.map((t) => (t.kind === 'tcp' ? { id: t.id, kind: 'tcp', host: '127.0.0.1', port: 9 } : { id: t.id, kind: t.kind, url: t.url }));
+const ok = resolveTargets(JSON.stringify(local));
+assert.equal(ok.error, null); assert.equal(ok.targets.find((t) => t.id === 'game').host, '127.0.0.1'); assert.equal(ok.targets.find((t) => t.id === 'game').label, TARGETS.find((t) => t.id === 'game').label);
+const bad = (mut, why) => { const l = JSON.parse(JSON.stringify(local)); mut(l); const r = resolveTargets(JSON.stringify(l)); assert.ok(r.error, why); assert.equal(r.targets, TARGETS, why + ': volta à lista padrão'); };
+bad((l) => l.pop(), 'faltando alvo');
+bad((l) => { l[0].id = 'outro'; }, 'id desconhecido');
+bad((l) => { l[1].id = l[0].id; }, 'id repetido');
+bad((l) => { l.find((t) => t.id === 'game').kind = 'page'; }, 'tipo trocado');
+bad((l) => { l.find((t) => t.id === 'site').url = 'http://muoldverse.com/'; }, 'http sem TLS');
+bad((l) => { l.find((t) => t.id === 'site').url = 'https://u:p@muoldverse.com/'; }, 'credencial na URL');
+bad((l) => { l.find((t) => t.id === 'game').port = 70000; }, 'porta fora da faixa');
+bad((l) => { l.find((t) => t.id === 'game').port = '22'; }, 'porta como texto');
+bad((l) => { l.find((t) => t.id === 'ssh').host = 'a b'; }, 'host com espaço');
+assert.ok(resolveTargets('{nao json').error); assert.ok(resolveTargets('{}').error); assert.ok(resolveTargets('x'.repeat(5000)).error);
+console.log('targets tests OK');

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { runProbe, httpOnce, tcpOnce, handleRequest, KEEP, INTERVAL_MINUTES } from './lib.mjs';
 import worker from './index.mjs';
+import { TARGETS } from '../core.mjs';
+import { checkConfig } from './preflight.mjs';
 
 const kv = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, put: async (k, v) => { m.set(k, v); } }; };
 const manifestBody = JSON.stringify({ payload: Buffer.from(JSON.stringify({ version: '1.0.45', monotonic_seq: 68 })).toString('base64'), signature: 'c2ln' });
@@ -42,7 +44,7 @@ env = { PROBE_KV: kv(), DISCORD_WEBHOOK_URL: 'https://x.invalid/hook' };
 let fail = true; const flaky = async () => !fail;
 await runProbe(env, { fetcher: vpsDown, now: () => (t += 600000), send: flaky, retryMs: 0 });
 assert.equal((await runProbe(env, { fetcher: vpsDown, now: () => (t += 600000), send: flaky, retryMs: 0 })).alert, 'down:falhou');
-assert.equal(JSON.parse(env.PROBE_KV.m.get('alert-state.json')).vps_down, false, 'queda não registrada enquanto o aviso não sai');
+assert.equal(env.PROBE_KV.m.has('alert-state.json'), false, 'queda não registrada enquanto o aviso não sai');
 fail = false;
 assert.equal((await runProbe(env, { fetcher: vpsDown, now: () => (t += 600000), send: flaky, retryMs: 0 })).alert, 'down');
 
@@ -86,4 +88,42 @@ env.PROBE_KV.get = badGet; env.PROBE_KV.m.set('alert-state.json', '{"vps_down":t
 await assert.rejects(runProbe(env, { fetcher: healthy, now: () => (t += 600000), send, retryMs: 0 }), 'estado corrompido não vira "sem queda"');
 assert.equal(JSON.parse(env.PROBE_KV.m.get('availability.json')).runs.length, 2, 'histórico só cresce, nunca é zerado');
 env.PROBE_KV.m.set('availability.json', before);
+
+// escritas no KV: 1 por rodada (histórico); o estado do alerta só é gravado quando um aviso sai
+{
+  const e = { PROBE_KV: kv(), DISCORD_WEBHOOK_URL: 'https://x.invalid/hook' }; let puts = 0;
+  const put = e.PROBE_KV.put; e.PROBE_KV.put = async (k, v) => { puts++; return put(k, v); };
+  for (let i = 0; i < 5; i++) await runProbe(e, { fetcher: healthy, now: () => (t += 600000), send, retryMs: 0 });
+  assert.equal(puts, 5, 'rodadas sem mudança: só o histórico é gravado');
+  await runProbe(e, { fetcher: vpsDown, now: () => (t += 600000), send, retryMs: 0 });
+  assert.equal(puts, 6);
+  await runProbe(e, { fetcher: vpsDown, now: () => (t += 600000), send, retryMs: 0 });
+  assert.equal(puts, 8, 'aviso enviado: histórico + estado');
+}
+
+// PROBE_TARGETS: válida troca os endereços medidos; inválida é ignorada com aviso e mede os alvos padrão
+{
+  const local = TARGETS.map((x) => (x.kind === 'tcp' ? { id: x.id, kind: 'tcp', host: '127.0.0.1', port: 1 } : { id: x.id, kind: x.kind, url: x.url }));
+  const asked = []; const rec = async (x) => { asked.push(typeof x === 'object' ? `${x.host}:${x.port}` : x); return healthy(x); };
+  await runProbe({ PROBE_KV: kv(), PROBE_TARGETS: JSON.stringify(local) }, { fetcher: rec, now: () => t, retryMs: 0 });
+  assert.ok(asked.includes('127.0.0.1:1') && !asked.some((a) => a.startsWith('158.69')), 'portas TCP apontadas para o endereço configurado');
+  asked.length = 0; const logs = [];
+  const r2 = await runProbe({ PROBE_KV: kv(), PROBE_TARGETS: '[{"id":"site"}]' }, { fetcher: rec, now: () => t, retryMs: 0, log: (m) => logs.push(m) });
+  assert.equal(logs.length, 1); assert.ok(asked.includes('158.69.190.104:44515'), 'valor inválido: lista padrão');
+  assert.deepEqual(Object.keys(r2.out.runs[0].results).sort(), ['game', 'manifest', 'patch', 'site', 'ssh']);
+}
+
+// preflight do deploy: recusa o marcador do KV, segredo ou alvos de teste no wrangler.toml e .dev.vars versionado
+{
+  const fs = await import('node:fs');
+  const real = fs.readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
+  assert.ok(checkConfig(real).some((p) => p.includes('marcador')), 'wrangler.toml do repositório ainda tem o marcador: deploy recusado');
+  const id = '0123456789abcdef0123456789abcdef';
+  const ready = real.replace('COLE_AQUI_O_ID_DO_NAMESPACE', id);
+  assert.deepEqual(checkConfig(ready), []);
+  assert.equal(checkConfig(ready.replace(id, id.toUpperCase())).length, 1, 'id fora do formato');
+  assert.equal(checkConfig(ready + '\n[vars]\nDISCORD_WEBHOOK_URL = "https://x.invalid/h"\n').length, 1);
+  assert.equal(checkConfig(ready + '\n[vars]\nPROBE_TARGETS = "[]"\n').length, 1);
+  assert.equal(checkConfig(ready, ['worker/.dev.vars']).length, 1);
+}
 console.log('worker tests OK');

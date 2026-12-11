@@ -13,5 +13,8 @@ crons = ["*/10 * * * *"]            # UTC; a cada 10 min
 binding = "PROBE_KV"
 id = "COLE_AQUI_O_ID_DO_NAMESPACE"
 
+# Sem [vars]: o segredo DISCORD_WEBHOOK_URL é cadastrado com `wrangler secret put` e PROBE_TARGETS é só para teste local
+# (.dev.vars). `node worker/preflight.mjs` recusa o deploy se algum dos dois aparecer aqui ou se o id do KV for o marcador.
+
 [observability]
 enabled = true

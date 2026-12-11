@@ -79,6 +79,53 @@ export function decide(history, state, now = Date.now()) {
   return { action: null, state: st };
 }
 
+// ---- quem envia o alerta de VPS inteira fora (um único dono, para nunca avisar a mesma queda duas vezes)
+// O Worker é o dono por padrão. O runner do GitHub só envia se a variável de repositório ALERT_OWNER for exatamente "github";
+// ausente, vazia ou com qualquer outro valor, o dono continua sendo o Worker e o runner não envia nada.
+export const ALERT_OWNER_WORKER = 'worker';
+export const ALERT_OWNER_GITHUB = 'github';
+export function alertOwner(value) {
+  return typeof value === 'string' && value.trim().toLowerCase() === ALERT_OWNER_GITHUB ? ALERT_OWNER_GITHUB : ALERT_OWNER_WORKER;
+}
+
+// ---- lista de alvos configurável (opcional): mesma estrutura de TARGETS, validada campo a campo.
+// Serve para apontar as portas TCP para outro endereço (ex.: teste local de queda); os ids e os tipos não mudam,
+// para a avaliação, o alerta e os consumidores continuarem iguais. Valor inválido é ignorado (vale TARGETS).
+const MAX_TARGETS_JSON = 4096;
+function validHttpsUrl(s) {
+  if (typeof s !== 'string' || s.length > 2048) return false;
+  try { const u = new URL(s); return u.protocol === 'https:' && !u.username && !u.password && u.hostname.length > 0; } catch { return false; }
+}
+function validHost(s) {
+  if (typeof s !== 'string' || s.length === 0 || s.length > 253) return false;
+  for (const ch of s) if (!(ch === '.' || ch === '-' || ch === ':' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return false;
+  return true;
+}
+/** @returns {{targets: object[], error: string|null}} error != null quando havia valor e ele foi rejeitado */
+export function resolveTargets(raw, defaults = TARGETS) {
+  if (raw === undefined || raw === null || raw === '') return { targets: defaults, error: null };
+  const reject = (why) => ({ targets: defaults, error: why });
+  if (typeof raw !== 'string' || raw.length > MAX_TARGETS_JSON) return reject('PROBE_TARGETS: valor ausente ou longo demais');
+  let list; try { list = JSON.parse(raw); } catch { return reject('PROBE_TARGETS: JSON inválido'); }
+  if (!Array.isArray(list) || list.length !== defaults.length) return reject(`PROBE_TARGETS: precisa ter os ${defaults.length} alvos`);
+  const byId = new Map(defaults.map((t) => [t.id, t]));
+  const seen = new Set(); const out = [];
+  for (const item of list) {
+    const base = item && typeof item === 'object' ? byId.get(item.id) : undefined;
+    if (!base || seen.has(item.id)) return reject('PROBE_TARGETS: id desconhecido ou repetido');
+    if (item.kind !== base.kind) return reject(`PROBE_TARGETS: tipo de ${base.id} não pode mudar`);
+    seen.add(item.id);
+    if (base.kind === 'tcp') {
+      if (!validHost(item.host) || !Number.isInteger(item.port) || item.port < 1 || item.port > 65535) return reject(`PROBE_TARGETS: host/porta inválidos em ${base.id}`);
+      out.push({ ...base, host: item.host, port: item.port });
+    } else {
+      if (!validHttpsUrl(item.url)) return reject(`PROBE_TARGETS: URL https inválida em ${base.id}`);
+      out.push({ ...base, url: item.url });
+    }
+  }
+  return { targets: out, error: null };
+}
+
 export const MESSAGES = {
   down: (since) => `🔴 **VPS inacessível (medição externa)**\nA porta do jogo e o acesso à VPS não responderam em 2 medições seguidas (a partir de ${since}). Pode ser queda total da VPS ou da rede. Nenhuma ação automática foi feita.`,
   recovered: () => '🟢 **VPS voltou a responder (medição externa)**\nA porta do jogo ou o acesso à VPS voltaram a responder.',

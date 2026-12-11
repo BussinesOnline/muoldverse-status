@@ -5,9 +5,17 @@ Consulta apenas URLs públicas (portal, `patch.` e o manifesto de releases; no m
 Não usa segredos nem credenciais. Repositório público: minutos de Actions ilimitados para runners padrão, sem custo e sem consumir a franquia do CI privado.
 A Central de Operações lê esse arquivo; alertas no Discord saem do dispatcher existente na VPS.
 
-## Alerta de VPS inacessível (opcional)
-`alert.mjs` envia um aviso (e um de recuperação) quando a porta do jogo e a porta de acesso da VPS falham juntas em 2 medições seguidas.
-Só roda se existir o **GitHub Secret** `DISCORD_WEBHOOK_URL` neste repositório (Settings → Secrets and variables → Actions); sem ele o passo apenas informa que está desativado. O segredo nunca é gravado em arquivo, log ou ramo.
+## Alerta de VPS inacessível: um único dono
+O aviso (e o de recuperação) sai quando a porta do jogo e a porta de acesso da VPS falham juntas em 2 medições seguidas.
+Para a mesma queda nunca ser avisada duas vezes, só uma fonte envia, escolhida pela **variável de repositório** `ALERT_OWNER`
+(Settings → Secrets and variables → Actions → Variables):
+
+| `ALERT_OWNER` | Quem envia | Runner do GitHub (`alert.mjs`) |
+|---|---|---|
+| ausente, vazia ou qualquer valor diferente de `github` (**padrão**) | Cloudflare Worker (segredo `DISCORD_WEBHOOK_URL` do Worker) | mede e publica, **não envia** e não grava estado |
+| `github` | runner do GitHub (segredo `DISCORD_WEBHOOK_URL` do repositório) | envia; remova antes o segredo do Worker (`npx wrangler@4 secret delete DISCORD_WEBHOOK_URL`) |
+
+A regra está em `alertOwner()` (`core.mjs`) e é testada em `test.mjs`. Os segredos nunca são gravados em arquivo, log ou ramo.
 
 ## Worker (fonte principal desde 12/2026)
 O evento `schedule` do GitHub Actions é "melhor esforço": entre 07/12 e 11/12/2026 disparou só 8 de cerca de 211 horários
@@ -21,19 +29,16 @@ principal saiu do GitHub e foi para um **Cloudflare Worker com Cron Trigger** (`
 - Estado só num namespace KV dedicado (`PROBE_KV`); nenhum acesso a buckets de release ou de backup.
 - Público e somente leitura: `GET /availability.json`. O estado do alerta não é publicado.
 - Alerta de VPS inacessível: segredo opcional `DISCORD_WEBHOOK_URL` do Worker (cadastrado pelo proprietário; nunca em arquivo).
-  Cadastre o webhook **só no Worker**: com o mesmo segredo também no GitHub, `alert.mjs` tem estado próprio e cada queda seria avisada duas vezes.
+  O Worker é o dono padrão do alerta; o runner do GitHub não envia nada sem `ALERT_OWNER=github` (seção acima).
+- O estado do alerta só é gravado quando um aviso sai (1 escrita de KV por rodada no caso normal: o histórico).
+- `PROBE_TARGETS` (opcional, só para teste local em `.dev.vars`): lista JSON com os mesmos 5 ids e tipos de `TARGETS`,
+  URLs só `https://`, host e porta válidos. Valor inválido é ignorado com aviso no log e vale a lista padrão.
+  `worker/preflight.mjs` recusa o deploy se ela estiver no `wrangler.toml`.
 - "2 medições seguidas" passa a significar cerca de 20 min (antes, cerca de 60 min, quando o GitHub disparava): queda real é detectada mais cedo.
 - Se a leitura do KV falhar, a rodada falha sem gravar nada: o histórico de 48 h e o estado do alerta nunca são zerados por um erro passageiro.
 
 ### Publicar (proprietário, com a própria conta Cloudflare)
-```bash
-cd worker
-npx wrangler login
-npx wrangler kv namespace create PROBE_KV      # colar o id em wrangler.toml
-npx wrangler deploy
-npx wrangler secret put DISCORD_WEBHOOK_URL     # opcional: ativa o alerta de VPS inacessível
-```
-Conferir: `curl https://muoldverse-status-probe.<subdominio>.workers.dev/availability.json` deve mostrar uma rodada nova a cada 10 min.
+Roteiro completo, com custos e limites do plano Free, autorizações necessárias, validação e rollback: [`worker/PUBLICACAO.md`](worker/PUBLICACAO.md).
 
 ### Apontar os consumidores (depois de 1 h de rodadas no horário)
 - Portal (web-oldverse): variável `OLDVERSE_EXTERNAL_PROBE_URL` com a URL acima. Sem mudança de código.
@@ -42,4 +47,5 @@ Conferir: `curl https://muoldverse-status-probe.<subdominio>.workers.dev/availab
 - Rollback: voltar a URL para `https://raw.githubusercontent.com/BussinesOnline/muoldverse-status/data/availability.json` (o runner continua publicando).
 
 ### Testes
-`node test.mjs && node worker/test.mjs` (também na CI das PRs). Teste local no runtime real: `npx wrangler dev --test-scheduled` e `curl "http://localhost:8787/__scheduled?cron=*/10+*+*+*+*"`.
+`node test.mjs && node worker/test.mjs` (também na CI das PRs). Teste local no runtime real: `npx wrangler@4 dev --test-scheduled` e `curl "http://localhost:8787/cdn-cgi/handler/scheduled?cron=*/10+*+*+*+*"`
+(roteiro de queda, aviso, nova tentativa e recuperação em `worker/PUBLICACAO.md`, seção "Validação local").

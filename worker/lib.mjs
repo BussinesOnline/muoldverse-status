@@ -3,10 +3,11 @@
 // (intervalos de 8,7 h a 17,7 h), então a medição externa ficava a maior parte do tempo inexistente.
 // Cron Triggers da Cloudflare rodam no horário. A lógica de avaliação e de alerta é a mesma do runner (core.mjs).
 //
-// Bindings: PROBE_KV (KV namespace dedicado, só desta sonda) e o segredo opcional DISCORD_WEBHOOK_URL.
+// Bindings: PROBE_KV (KV namespace dedicado, só desta sonda), o segredo opcional DISCORD_WEBHOOK_URL e a variável
+// opcional PROBE_TARGETS (lista de alvos validada por resolveTargets em core.mjs; inválida é ignorada e vale a lista padrão).
 // Rotas públicas (somente leitura, sem segredos): GET /availability.json
 // Este módulo só tem a lógica (testável em Node); o ponto de entrada do runtime é index.mjs.
-import { TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord } from '../core.mjs';
+import { TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets } from '../core.mjs';
 
 export const INTERVAL_MINUTES = 10;
 export const KEEP = 288;                       // 48 h a cada 10 min (mesma janela do runner)
@@ -72,9 +73,12 @@ export async function runProbe(env, deps = {}) {
   const now = deps.now ?? (() => Date.now());
   const fetcher = deps.fetcher ?? ((x) => (typeof x === 'object' ? tcpOnce(x, deps.connect) : httpOnce(x, deps.fetchImpl)));
   const send = deps.send ?? sendDiscord;
+  const log = deps.log ?? ((m) => console.warn(m));
+  const { targets, error: targetsError } = resolveTargets(env.PROBE_TARGETS);
+  if (targetsError) log(`${targetsError}; usando a lista padrão`);
   const history = await readJson(env.PROBE_KV, HISTORY_KEY);
   const results = {};
-  await Promise.all(TARGETS.map(async (t) => { results[t.id] = await measure(t, fetcher, deps.retryMs ?? 3000); }));
+  await Promise.all(targets.map(async (t) => { results[t.id] = await measure(t, fetcher, deps.retryMs ?? 3000); }));
   const out = appendRun(history, { at: new Date(now()).toISOString(), source: 'cloudflare-worker', results }, KEEP, INTERVAL_MINUTES);
   await env.PROBE_KV.put(HISTORY_KEY, JSON.stringify(out));
 
@@ -82,13 +86,13 @@ export async function runProbe(env, deps = {}) {
   if (env.DISCORD_WEBHOOK_URL) {
     const state = (await readJson(env.PROBE_KV, STATE_KEY)) ?? {};
     const { action, state: next } = decide(out, state, now());
-    let persist = true;
     if (action) {
       const ok = await send(env.DISCORD_WEBHOOK_URL, { content: action === 'down' ? MESSAGES.down(next.since) : MESSAGES.recovered(), allowed_mentions: { parse: [] } });
       alert = ok ? action : action + ':falhou';
-      persist = ok;                                   // envio falhou: o estado não muda, para tentar de novo na próxima rodada
+      // Só grava quando o aviso saiu: envio falho deixa o estado como estava, para tentar de novo na próxima rodada.
+      // Sem ação o estado não muda, então não há escrita (economiza a cota diária de escritas do KV).
+      if (ok) await env.PROBE_KV.put(STATE_KEY, JSON.stringify(next));
     }
-    if (persist) await env.PROBE_KV.put(STATE_KEY, JSON.stringify(next));
   }
   return { out, alert };
 }
