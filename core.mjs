@@ -1,5 +1,5 @@
 // Lógica comum da sonda, sem dependências de plataforma: usada pelo runner do GitHub Actions (probe.mjs/alert.mjs)
-// e pelo Cloudflare Worker (worker/index.mjs). Só funções puras; a E/S (HTTP, TCP, arquivo, KV) fica em cada lado.
+// e pelo Cloudflare Worker (worker/index.mjs). Só funções puras; a E/S (HTTP, TCP, arquivo, Durable Object) fica em cada lado.
 
 export const TARGETS = [
   { id: 'site', label: 'Portal (muoldverse.com)', url: 'https://muoldverse.com/', kind: 'page' },
@@ -83,6 +83,8 @@ export function decide(history, state, now = Date.now()) {
 // O Worker é o dono por padrão. O runner do GitHub só envia se a variável de repositório ALERT_OWNER for "github"
 // (maiúsculas e espaços nas pontas ignorados); ausente, vazia ou com outro valor, o dono continua sendo o Worker.
 // Valor preenchido que não seja "github" nem "worker" é tratado como "worker" e sinalizado por alertOwnerProblem().
+// A mesma regra vale nos dois lados (variável de repositório no runner, [vars] ALERT_OWNER no Worker): com o mesmo valor
+// nos dois lugares, exatamente um envia. A troca de dono muda os dois (roteiro em worker/PUBLICACAO.md, seção 5).
 export const ALERT_OWNER_WORKER = 'worker';
 export const ALERT_OWNER_GITHUB = 'github';
 export function alertOwner(value) {
@@ -95,7 +97,7 @@ export function alertOwnerProblem(value) {
   if (n === '' || n === ALERT_OWNER_GITHUB || n === ALERT_OWNER_WORKER) return null;
   // eco seguro para anotação do workflow: só letras, dígitos, '-' e '_' (quebra de linha, '%' e ':' viram '?')
   const shown = [...String(value).slice(0, 40)].map((c) => ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '-' || c === '_' ? c : '?')).join('');
-  return `ALERT_OWNER="${shown}" não é "github" nem "worker": tratado como "worker" (o runner não envia)`;
+  return `ALERT_OWNER="${shown}" não é "github" nem "worker": tratado como "worker" (o Cloudflare Worker envia; o runner do GitHub não)`;
 }
 
 // ---- lista de alvos configurável (opcional): mesma estrutura de TARGETS, validada campo a campo.

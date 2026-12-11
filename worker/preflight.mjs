@@ -1,20 +1,20 @@
 // Verificação antes do deploy do Worker (roda só no computador do proprietário; não acessa a Cloudflare nem a rede).
 // Uso: node worker/preflight.mjs && (cd worker && npx wrangler@4 deploy)
 // Recusa o deploy quando:
-//  - o id do namespace KV ainda é o marcador "COLE_AQUI..." (ou não tem o formato de id da Cloudflare: 32 hex);
+//  - falta o Durable Object PROBE_STATE (classe ProbeState) ou a migração não o cria com SQLite (new_sqlite_classes):
+//    o backend chave-valor (new_classes) exige o plano pago, e deleted_classes apagaria o histórico;
+//  - [vars] ALERT_OWNER não é exatamente "worker" ou "github";
 //  - wrangler.toml tem DISCORD_WEBHOOK_URL (segredo nunca vai em arquivo) ou PROBE_TARGETS (produção mede os alvos padrão);
-//  - um arquivo .dev.vars (segredos e alvos de teste locais) está versionado no git.
+//  - há ambientes [env.*] ou wrangler.json(c) (o deploy usaria outra configuração);
+//  - um arquivo .dev.vars ou .env (segredos e alvos de teste locais) está versionado no git.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const KV_ID_LEN = 32;
-const isHex = (s) => [...s].every((c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
-
 const unquote = (k) => ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'")) ? k.slice(1, -1) : k);
 
-/** Lê só o necessário do wrangler.toml: tabelas, chaves e o valor de `id` dentro de [[kv_namespaces]]. */
+/** Lê só o necessário do wrangler.toml: tabelas, chaves e valores simples (texto entre aspas, ou o resto da linha). */
 export function parseToml(text) {
   const entries = []; let table = '';
   for (const rawLine of text.split('\n')) {
@@ -32,6 +32,23 @@ export function parseToml(text) {
   return entries;
 }
 
+/** Lista TOML de uma linha com textos (ex.: ["ProbeState"]); outro formato devolve null. */
+export function parseStringArray(value) {
+  const v = value.trim();
+  if (!v.startsWith('[')) return null;
+  const close = v.indexOf(']');
+  if (close < 0) return null;
+  const inner = v.slice(1, close).trim();
+  if (inner === '') return [];
+  const items = inner.split(',').map((x) => x.trim()).filter((x) => x !== '');
+  if (!items.every((x) => x.length >= 2 && (x[0] === '"' || x[0] === "'") && x[x.length - 1] === x[0])) return null;
+  return items.map((x) => x.slice(1, -1));
+}
+
+export const STATE_BINDING = 'PROBE_STATE';
+export const STATE_CLASS = 'ProbeState';
+export const OWNER_VALUES = ['worker', 'github'];
+
 /** Arquivos de valores locais (segredos e alvos de teste): .dev.vars*, .env e .env.* (exceto modelos *.example e *.sample). */
 export function isLocalValuesFile(name) {
   if (name.endsWith('.example') || name.endsWith('.sample')) return false;
@@ -46,13 +63,16 @@ export function checkConfig(tomlText, trackedFiles = [], otherConfigsPresent = [
   const problems = [];
   for (const f of otherConfigsPresent) problems.push(`worker/${f} existe: o deploy usa só worker/wrangler.toml; remova o arquivo.`);
   const entries = parseToml(tomlText);
-  const kv = entries.filter((e) => e.table === 'kv_namespaces');
-  const binding = kv.find((e) => e.key === 'binding');
-  const id = kv.find((e) => e.key === 'id');
-  if (!binding || binding.value !== 'PROBE_KV') problems.push('wrangler.toml: falta o namespace KV com binding = "PROBE_KV"');
-  if (!id || id.value.length !== KV_ID_LEN || !isHex(id.value)) {
-    problems.push('wrangler.toml: id do KV ainda é o marcador ou não é um id válido (32 caracteres hexadecimais). Rode `npx wrangler@4 kv namespace create PROBE_KV` e cole o id.');
+  const get = (table, key) => entries.filter((e) => e.table === table && e.key === key).map((e) => e.value);
+  if (!get('durable_objects.bindings', 'name').includes(STATE_BINDING) || !get('durable_objects.bindings', 'class_name').includes(STATE_CLASS)) {
+    problems.push(`wrangler.toml: falta o Durable Object com name = "${STATE_BINDING}" e class_name = "${STATE_CLASS}".`);
   }
+  const sqlite = get('migrations', 'new_sqlite_classes').map(parseStringArray);
+  if (!sqlite.some((list) => list && list.includes(STATE_CLASS))) problems.push(`wrangler.toml: falta a migração com new_sqlite_classes = ["${STATE_CLASS}"] (Durable Object com SQLite, o único disponível no plano Free).`);
+  if (get('migrations', 'new_classes').length) problems.push('wrangler.toml: new_classes cria Durable Object com backend chave-valor, que exige o plano pago; use new_sqlite_classes.');
+  if (get('migrations', 'deleted_classes').length) problems.push('wrangler.toml: deleted_classes apagaria o histórico e o estado do alerta; isso é decisão separada do proprietário.');
+  const owner = get('vars', 'ALERT_OWNER');
+  if (owner.length !== 1 || !OWNER_VALUES.includes(owner[0])) problems.push('wrangler.toml: [vars] ALERT_OWNER precisa ser exatamente "worker" (padrão) ou "github", igual à variável de repositório do GitHub.');
   // Busca conservadora: o nome em qualquer linha que não seja comentário (chave simples, entre aspas ou em tabela inline) recusa.
   const live = tomlText.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
   if (live.includes('DISCORD_WEBHOOK_URL')) problems.push('wrangler.toml: DISCORD_WEBHOOK_URL não pode estar em arquivo; use `npx wrangler@4 secret put DISCORD_WEBHOOK_URL`.');
