@@ -12,12 +12,12 @@ Fonte: documentação oficial da Cloudflare, consultada em 11/12/2026.
 | Requisições por dia ([limits][wl]) | 100.000, zera 00:00 UTC | 144 rodadas do cron, mais cerca de 288 GETs da VPS (a cada 5 min), mais as aberturas da página do dono no portal (sem cache, sob demanda). Total abaixo de 1.000/dia, mesmo contando o cron como requisição | menos de 1% |
 | CPU por invocação, HTTP e Cron Trigger ([limits][wl]) | 10 ms | JSON.parse e JSON.stringify do histórico de 288 rodadas (cerca de 100 KB) custam cerca de 0,3 ms em Node. O resto é espera de rede, que não conta como CPU. O GET só devolve o texto guardado, sem parse | conferir no painel (passo 7) |
 | Duração do Cron Trigger ([limits][wl]) | 15 min | cerca de 1 s com tudo no ar. Pior caso: 3 s de nova tentativa mais 10 s de timeout HTTP ou 8 s de TCP, abaixo de 25 s | ampla |
-| Subrequests por invocação ([limits][wl]) | 50 (fetch e serviços como KV) | 3 fetch (até 6 com nova tentativa), mais 1 POST ao Discord, mais até 3 operações de KV. Máximo de 10 | ampla |
+| Subrequests por invocação ([limits][wl]) | 50 (fetch e serviços como KV) | 3 fetch (até 6 com nova tentativa), mais 1 POST ao Discord, mais até 4 operações de KV (ler e gravar histórico e estado). Máximo de 11 | ampla |
 | Conexões simultâneas ([limits][wl]) | 6 por invocação | 3 fetch e 2 sockets TCP em paralelo, 5 no máximo. O POST ao Discord só sai depois | cabe |
 | Cron Triggers por conta ([limits][wl]) | 5 | 1 (`*/10 * * * *`, UTC) | 4 livres |
 | Variáveis e segredos ([limits][wl]) | 64 por Worker, 5 KB cada | 1 segredo (`DISCORD_WEBHOOK_URL`) | ampla |
 | TCP `connect()` ([sockets][ws]) | porta 25 e faixas IP da Cloudflare bloqueadas; localhost e IPs privados não permitidos | 158.69.190.104 (OVH), portas 44515 e 22 | permitido |
-| KV leituras/dia ([kv pricing][kvp]) | 100.000 | 1 leitura do histórico por rodada e 1 do estado (só com o segredo), 288/dia. Mais 1 por GET (cerca de 300 a 1.000/dia) | cerca de 1% |
+| KV leituras/dia ([kv pricing][kvp]) | 100.000 | 1 leitura do histórico e 1 do estado por rodada, 288/dia. Mais 1 por GET (cerca de 300 a 1.000/dia) | cerca de 1% |
 | KV escritas/dia ([kv pricing][kvp]) | 1.000 | 144 do histórico. O estado só é gravado quando sai um aviso (2 por queda) | cerca de 15% |
 | KV exclusões/dia ([kv pricing][kvp]) | 1.000 | 0 no uso normal. 1 quando o segredo é removido com estado gravado (o Worker deixa de ser o dono e descarta o estado) | ampla |
 | KV escrita na mesma chave ([kv limits][kvl]) | 1 por segundo | 1 a cada 10 min | ampla |

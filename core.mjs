@@ -85,7 +85,7 @@ export function decide(history, state, now = Date.now()) {
 export const ALERT_OWNER_WORKER = 'worker';
 export const ALERT_OWNER_GITHUB = 'github';
 export function alertOwner(value) {
-  return typeof value === 'string' && value.trim().toLowerCase() === ALERT_OWNER_GITHUB ? ALERT_OWNER_GITHUB : ALERT_OWNER_WORKER;
+  return value === ALERT_OWNER_GITHUB ? ALERT_OWNER_GITHUB : ALERT_OWNER_WORKER;   // comparação exata: "GitHub" ou " github" não valem
 }
 
 // ---- lista de alvos configurável (opcional): mesma estrutura de TARGETS, validada campo a campo.

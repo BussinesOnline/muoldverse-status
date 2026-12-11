@@ -12,7 +12,7 @@ Para a mesma queda nunca ser avisada duas vezes, só uma fonte envia, escolhida 
 
 | `ALERT_OWNER` | Quem envia | Runner do GitHub (`alert.mjs`) |
 |---|---|---|
-| ausente, vazia ou qualquer valor diferente de `github` (**padrão**) | Cloudflare Worker (segredo `DISCORD_WEBHOOK_URL` do Worker) | mede e publica, **não envia** e não grava estado |
+| ausente, vazia ou qualquer valor diferente de `github` (comparação exata, minúsculas) (**padrão**) | Cloudflare Worker (segredo `DISCORD_WEBHOOK_URL` do Worker) | mede e publica, **não envia** e não grava estado |
 | `github` | runner do GitHub (segredo `DISCORD_WEBHOOK_URL` do repositório) | envia; remova antes o segredo do Worker (`npx wrangler@4 secret delete DISCORD_WEBHOOK_URL`) |
 
 A regra está em `alertOwner()` (`core.mjs`) e é testada em `test.mjs`. Quem não é dono descarta o próprio estado: o runner apaga o `alert-state.json` e o Worker sem segredo apaga a chave do KV.

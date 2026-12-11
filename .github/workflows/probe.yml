@@ -25,7 +25,8 @@ jobs:
         run: |
           if git fetch --depth=1 origin data 2>/dev/null; then
             git show FETCH_HEAD:availability.json > availability.json || true
-            git show FETCH_HEAD:alert-state.json > alert-state.json 2>/dev/null || true
+            # só cria o arquivo se ele existir no ramo (sem arquivo vazio que pareça estado descartado)
+            if git show FETCH_HEAD:alert-state.json > alert-state.tmp 2>/dev/null; then mv alert-state.tmp alert-state.json; else rm -f alert-state.tmp; fi
           else echo "sem histórico: primeira execução"; fi
       - name: Probe
         run: node probe.mjs availability.json

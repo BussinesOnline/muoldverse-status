@@ -130,8 +130,16 @@ env.PROBE_KV.m.set('availability.json', before);
   assert.equal(checkConfig(ready + '\nvars = { PROBE_TARGETS = "[]" }\n').length, 1, 'tabela inline');
   assert.equal(checkConfig(ready + '\n[[env.prod.kv_namespaces]]\nbinding = "PROBE_KV"\nid = "x"\n').length, 1, 'ambiente extra');
   assert.deepEqual(checkConfig(ready.replace(`"${id}"`, `'${id}'`)), [], 'id entre aspas simples');
-  assert.deepEqual(checkConfig(ready, ['README.md', '.env.example', 'worker/.envrc']), [], 'modelos e .envrc não são valores locais');
-  assert.equal(checkConfig(ready, ['.env', 'worker/.env.local', 'worker/.dev.vars.prod']).length, 3);
+  assert.deepEqual(checkConfig(ready, ['README.md', '.env.example', 'worker/.dev.vars.example', 'worker/.envrc']), [], 'modelos e .envrc não são valores locais');
+  assert.equal(checkConfig(ready, ['.env', 'worker/.env.local', 'worker/.dev.vars.prod', 'worker/.dev.vars']).length, 4);
+  assert.deepEqual(checkConfig(ready.replace('[[kv_namespaces]]', '[[kv_namespaces]]   # sonda')), [], 'comentário depois do cabeçalho');
+  assert.equal(checkConfig(ready, [], ['wrangler.jsonc']).length, 1, 'outra configuração do Wrangler presente');
+  // a CLI roda as verificações também por link simbólico (macOS: /tmp -> /private/tmp)
+  const { execFileSync } = await import('node:child_process'); const os = await import('node:os'); const pth = await import('node:path');
+  const link = pth.join(fs.mkdtempSync(pth.join(os.tmpdir(), 'pf-')), 'worker');
+  fs.symlinkSync(pth.dirname(new URL(import.meta.url).pathname), link);
+  let code = 0; try { execFileSync(process.execPath, [pth.join(link, 'preflight.mjs')], { stdio: 'pipe' }); } catch (e) { code = e.status; }
+  assert.equal(code, 1, 'preflight por link simbólico recusa o marcador (não pula as verificações)');
 }
 
 // sem o segredo o Worker não é o dono do alerta: descarta estado antigo (sem falsa recuperação quando voltar a ser)

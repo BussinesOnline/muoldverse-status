@@ -40,18 +40,22 @@ fs.writeFileSync(hf, JSON.stringify({ runs: [run(31, false, false), run(2, false
 const sent = []; const fakeSend = async (u, p) => { sent.push(p.content); return true; };
 assert.equal(await alertMain(hf, sf, '', fakeSend, 'github'), null); assert.equal(sent.length, 0);          // sem segredo: nada é enviado
 // dono do alerta: o Worker por padrão; o runner só envia com ALERT_OWNER=github (nunca duas fontes avisando a mesma queda)
-for (const owner of [undefined, '', 'worker', 'Worker', 'githubx', 'git hub', 'true']) {
+for (const owner of [undefined, '', 'worker', 'Worker', 'githubx', 'git hub', 'true', 'GitHub', ' github', 'github ']) {
   assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, owner), null, `owner ${owner} não envia pelo runner`);
 }
 assert.equal(sent.length, 0); assert.ok(!fs.existsSync(sf), 'runner sem a posse do alerta não grava estado');
-assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner(' GitHub '), 'github'); assert.equal(alertOwner('cloudflare'), 'worker');
+assert.equal(alertOwner(undefined), 'worker'); assert.equal(alertOwner('github'), 'github'); assert.equal(alertOwner(' GitHub '), 'worker'); assert.equal(alertOwner('cloudflare'), 'worker');
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down'); assert.equal(sent.length, 1);
 assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), null); assert.equal(sent.length, 1);   // sem repetição
 assert.ok(!sent[0].includes('x.invalid') && !sent[0].includes('158.69'), 'message leaks neither webhook nor address');
 // runner sem a posse do alerta descarta o próprio estado (se voltar a ser o dono, não age sobre um "VPS fora" antigo)
 assert.ok(fs.existsSync(sf)); assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, undefined), null); assert.ok(!fs.existsSync(sf));
 const failing = async () => false;
-assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing, 'github'), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps state so it retries');
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing, 'github'), 'down:falhou'); assert.ok(!fs.existsSync(sf), 'failed send keeps (absent) state so it retries');
+fs.writeFileSync(sf, JSON.stringify({ vps_down: false, since: null, marca: 1 }));
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', failing, 'github'), 'down:falhou');
+assert.deepEqual(JSON.parse(fs.readFileSync(sf, 'utf8')), { vps_down: false, since: null, marca: 1 }, 'failed send leaves the existing state untouched');
+assert.equal(await alertMain(hf, sf, 'https://x.invalid/hook', fakeSend, 'github'), 'down', 'next run retries');
 console.log('alert tests OK');
 // ---- lista de alvos configurável (PROBE_TARGETS): validada; inválida é ignorada
 const def = TARGETS.map((t) => ({ ...t }));

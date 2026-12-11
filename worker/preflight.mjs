@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const KV_ID_LEN = 32;
 const isHex = (s) => [...s].every((c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
@@ -20,7 +20,7 @@ export function parseToml(text) {
   for (const rawLine of text.split('\n')) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('[')) { table = line.replaceAll('[', '').replaceAll(']', '').trim(); continue; }
+    if (line.startsWith('[')) { const close = line.lastIndexOf(']'); table = line.slice(0, close + 1).replaceAll('[', '').replaceAll(']', '').trim(); continue; }
     const eq = line.indexOf('=');
     if (eq < 0) continue;
     const key = line.slice(0, eq).trim();
@@ -32,16 +32,19 @@ export function parseToml(text) {
   return entries;
 }
 
-/** Arquivos de valores locais (segredos e alvos de teste): .dev.vars*, .env e .env.* (exceto modelos .example/.sample). */
+/** Arquivos de valores locais (segredos e alvos de teste): .dev.vars, .dev.vars.*, .env e .env.* (exceto modelos *.example). */
 export function isLocalValuesFile(name) {
-  if (name.startsWith('.dev.vars')) return true;
-  if (name === '.env') return true;
-  return name.startsWith('.env.') && !name.endsWith('.example') && !name.endsWith('.sample');
+  if (name.endsWith('.example')) return false;
+  return name === '.dev.vars' || name.startsWith('.dev.vars.') || name === '.env' || name.startsWith('.env.');
 }
 
+/** O Wrangler 4 também aceita wrangler.json/.jsonc; se existirem, o preflight do .toml não valeria para o deploy. */
+export const OTHER_CONFIGS = ['wrangler.json', 'wrangler.jsonc'];
+
 /** @returns {string[]} problemas encontrados (vazio = pode publicar) */
-export function checkConfig(tomlText, trackedFiles = []) {
+export function checkConfig(tomlText, trackedFiles = [], otherConfigsPresent = []) {
   const problems = [];
+  for (const f of otherConfigsPresent) problems.push(`worker/${f} existe: o deploy usa só worker/wrangler.toml; remova o arquivo.`);
   const entries = parseToml(tomlText);
   const kv = entries.filter((e) => e.table === 'kv_namespaces');
   const binding = kv.find((e) => e.key === 'binding');
@@ -59,13 +62,15 @@ export function checkConfig(tomlText, trackedFiles = []) {
   return problems;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+// Compara caminhos reais: com link simbólico no caminho (ex.: /tmp no macOS), import.meta.url e argv[1] diferem e a verificação seria pulada.
+const isMain = Boolean(process.argv[1]) && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+if (isMain) {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const toml = fs.readFileSync(path.join(dir, 'wrangler.toml'), 'utf8');
   let tracked;
   try { tracked = execFileSync('git', ['-C', dir, 'ls-files', '--full-name', '..'], { encoding: 'utf8' }).split('\n').filter(Boolean); }
   catch { console.error('RECUSADO: git indisponível; sem ele não dá para conferir se há .dev.vars versionado. Rode dentro do clone do repositório.'); process.exit(1); }
-  const problems = checkConfig(toml, tracked);
+  const problems = checkConfig(toml, tracked, OTHER_CONFIGS.filter((f) => fs.existsSync(path.join(dir, f))));
   if (problems.length) { for (const p of problems) console.error('RECUSADO: ' + p); process.exit(1); }
   console.log('preflight OK: wrangler.toml pronto para `npx wrangler@4 deploy`');
 }
