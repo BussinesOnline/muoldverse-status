@@ -60,8 +60,11 @@ export async function tcpOnce(target, connectImpl, timeoutMs = 8000) {
   }
 }
 
-async function readJson(kv, key) {
-  try { const v = await kv.get(key); return v ? JSON.parse(v) : null; } catch { return null; }
+/** null só quando a chave não existe; leitura ou JSON com erro lança, para a rodada não sobrescrever o histórico com uma só medição. */
+export async function readJson(kv, key) {
+  const v = await kv.get(key);
+  if (v === null || v === undefined) return null;
+  return JSON.parse(v);
 }
 
 /** Uma rodada completa: mede, grava o histórico e decide o alerta de VPS inteira fora. */

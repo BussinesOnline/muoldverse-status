@@ -75,4 +75,15 @@ assert.equal(resp.headers.get('cache-control'), 'no-store'); assert.equal((await
 assert.equal((await handleRequest(new Request('https://w.example/availability.json', { method: 'POST', body: 'x' }), env)).status, 405);
 assert.equal((await handleRequest(new Request('https://w.example/alert-state.json'), env)).status, 404, 'estado de alerta não é público');
 assert.equal(typeof worker.scheduled, 'function');
+
+// leitura do KV com erro: a rodada falha sem gravar (o histórico de 48 h e o estado do alerta não são apagados)
+env = { PROBE_KV: kv(), DISCORD_WEBHOOK_URL: 'https://x.invalid/hook' };
+await runProbe(env, { fetcher: healthy, now: () => (t += 600000), send, retryMs: 0 });
+const before = env.PROBE_KV.m.get('availability.json');
+const badGet = env.PROBE_KV.get; env.PROBE_KV.get = async () => { throw new Error('KV indisponível'); };
+await assert.rejects(runProbe(env, { fetcher: healthy, now: () => (t += 600000), send, retryMs: 0 }));
+env.PROBE_KV.get = badGet; env.PROBE_KV.m.set('alert-state.json', '{"vps_down":tr');
+await assert.rejects(runProbe(env, { fetcher: healthy, now: () => (t += 600000), send, retryMs: 0 }), 'estado corrompido não vira "sem queda"');
+assert.equal(JSON.parse(env.PROBE_KV.m.get('availability.json')).runs.length, 2, 'histórico só cresce, nunca é zerado');
+env.PROBE_KV.m.set('availability.json', before);
 console.log('worker tests OK');

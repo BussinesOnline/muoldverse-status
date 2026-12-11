@@ -21,6 +21,9 @@ principal saiu do GitHub e foi para um **Cloudflare Worker com Cron Trigger** (`
 - Estado só num namespace KV dedicado (`PROBE_KV`); nenhum acesso a buckets de release ou de backup.
 - Público e somente leitura: `GET /availability.json`. O estado do alerta não é publicado.
 - Alerta de VPS inacessível: segredo opcional `DISCORD_WEBHOOK_URL` do Worker (cadastrado pelo proprietário; nunca em arquivo).
+  Cadastre o webhook **só no Worker**: com o mesmo segredo também no GitHub, `alert.mjs` tem estado próprio e cada queda seria avisada duas vezes.
+- "2 medições seguidas" passa a significar cerca de 20 min (antes, cerca de 60 min, quando o GitHub disparava): queda real é detectada mais cedo.
+- Se a leitura do KV falhar, a rodada falha sem gravar nada: o histórico de 48 h e o estado do alerta nunca são zerados por um erro passageiro.
 
 ### Publicar (proprietário, com a própria conta Cloudflare)
 ```bash
