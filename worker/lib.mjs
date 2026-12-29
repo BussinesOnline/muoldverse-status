@@ -11,12 +11,13 @@
 // é ignorada e vale a lista padrão; só para teste local).
 // Rotas públicas (somente leitura, sem segredos): GET /availability.json
 // Este módulo só tem a lógica (testável em Node); o ponto de entrada do runtime é index.mjs.
-import { TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets, alertOwner, alertOwnerProblem, ALERT_OWNER_WORKER } from '../core.mjs';
+import { HEALTH_URL, routinesLate, decideRoutines, TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets, alertOwner, alertOwnerProblem, ALERT_OWNER_WORKER } from '../core.mjs';
 
 export const INTERVAL_MINUTES = 10;
 export const KEEP = 288;                       // 48 h a cada 10 min (mesma janela do runner)
 const HISTORY_KEY = 'availability.json';
 const STATE_KEY = 'alert-state.json';
+export const ROUTINES_KEY = 'routines-state.json'; // separado: um aviso nunca muda o estado do outro
 export const STATE_OBJECT_NAME = 'probe';      // um único objeto: todas as rodadas leem e gravam no mesmo lugar
 const UA = 'muoldverse-status-probe/2 (cloudflare-worker)';
 
@@ -85,12 +86,12 @@ export class ProbeStore {
   }
 
   /** null sem estado; estado corrompido lança (não vira "sem queda"). */
-  async alertState() {
-    const text = await this.storage.get(STATE_KEY);
+  async alertState(key = STATE_KEY) {
+    const text = await this.storage.get(key);
     return text === undefined || text === null ? null : JSON.parse(text);
   }
 
-  async setAlertState(state) { await this.storage.put(STATE_KEY, JSON.stringify(state)); }
+  async setAlertState(state, key = STATE_KEY) { await this.storage.put(key, JSON.stringify(state)); }
 
   /** Apaga o estado se existir (sem gravação quando não há o que apagar). @returns {boolean} se havia estado */
   async clearAlertState() {
@@ -126,7 +127,9 @@ export async function runProbe(env, deps = {}) {
 
   const results = {};
   await Promise.all(targets.map(async (t) => { results[t.id] = await measure(t, fetcher, deps.retryMs ?? 3000); }));
-  const out = await store.append({ at: new Date(now()).toISOString(), source: 'cloudflare-worker', results }, KEEP, INTERVAL_MINUTES);
+  // depois dos alvos, para não passar de 6 conexões ao mesmo tempo
+  const late = routinesLate(await fetcher(HEALTH_URL));
+  const out = await store.append({ at: new Date(now()).toISOString(), source: 'cloudflare-worker', results, routines_late: late }, KEEP, INTERVAL_MINUTES);
 
   let alert = null;
   if (owner && env.DISCORD_WEBHOOK_URL) {
@@ -138,6 +141,10 @@ export async function runProbe(env, deps = {}) {
       // Só grava quando o aviso saiu: envio falho deixa o estado como estava, para tentar de novo na próxima rodada.
       // Sem ação o estado não muda, então não há gravação.
       if (ok) await store.setAlertState(next);
+    }
+    const routines = decideRoutines(out.runs, await store.alertState(ROUTINES_KEY));
+    if (routines.action && await send(env.DISCORD_WEBHOOK_URL, { content: MESSAGES[routines.action](), allowed_mentions: { parse: [] } })) {
+      await store.setAlertState(routines.state, ROUTINES_KEY);
     }
   } else {
     if (!owner && env.DISCORD_WEBHOOK_URL) log('ALERT_OWNER=github: o Worker não envia aviso; remova o segredo com `npx wrangler@4 secret delete DISCORD_WEBHOOK_URL`');

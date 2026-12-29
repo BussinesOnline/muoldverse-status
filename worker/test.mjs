@@ -228,4 +228,21 @@ assert.equal(JSON.parse(env.t.m.get('availability.json')).runs.length, 2, 'hist�
   assert.equal((await runProbe(e, { fetcher: healthy, now: () => (t += 600000), send: async (_u, p) => { got.push(p); return true; }, retryMs: 0 })).alert, null, 'sem falsa recuperação');
   assert.equal(got.length, 0);
 }
+// rotinas do portal: duas medições seguidas avisam uma vez, a volta avisa, o executor desligado não avisa
+{
+  const e = mkEnv({ DISCORD_WEBHOOK_URL: 'https://x.invalid/hook' }); const got = []; let up = true;
+  const post = async (_u, p) => { if (up) got.push(p.content); return up; };
+  const pass = async (body, n = 1, extra = {}) => { for (let i = 0; i < n; i++) await runProbe(e, { fetcher: async (x) => (typeof x === 'string' && x.endsWith('/health') ? { ms: 5, status: 200, body, ...extra } : healthy(x)), now: () => (t += 600000), send: post, retryMs: 0 }); };
+  await pass('{"status":"ok"}', 8); assert.equal(got.length, 0, 'portal sem o campo');
+  await pass('{"routines_late":null}', 8); assert.equal(got.length, 0, 'executor desligado');
+  await pass('{"routines_late":true}'); assert.equal(got.length, 0, 'uma medição não basta');
+  await pass('{"routines_late":false}'); await pass('{"routines_late":true}');
+  up = false; await pass('{"routines_late":true}'); up = true;
+  await pass('{"routines_late":true}', 3); assert.equal(got.length, 1, 'envio recusado repete; depois avisa uma vez');
+  await pass('{"routines_late":false}', 2); assert.equal(got.length, 2); assert.ok(got[1].includes('em dia'));
+  await pass('<html>', 5); assert.equal(got.length, 2);
+  await pass('', 1, { status: 503 }); assert.equal(got.length, 3, 'uma hora sem resposta legível avisa');
+  assert.equal(JSON.parse(e.t.m.get('availability.json')).runs.at(-1).routines_late, 'unknown');
+  assert.equal(e.t.m.has('alert-state.json'), false, 'o alerta da VPS não é tocado');
+}
 console.log('worker tests OK');

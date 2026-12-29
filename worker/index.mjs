@@ -7,8 +7,8 @@ export class ProbeState extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.store = new ProbeStore(ctx.storage); }
   historyText() { return this.store.historyText(); }
   append(run, keep, intervalMinutes) { return this.store.append(run, keep, intervalMinutes); }
-  alertState() { return this.store.alertState(); }
-  setAlertState(state) { return this.store.setAlertState(state); }
+  alertState(key) { return this.store.alertState(key); }
+  setAlertState(state, key) { return this.store.setAlertState(state, key); }
   clearAlertState() { return this.store.clearAlertState(); }
 }
 

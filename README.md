@@ -27,6 +27,7 @@ principal saiu do GitHub e foi para um **Cloudflare Worker com Cron Trigger** (`
 
 - Mesma lógica do runner (`core.mjs`: alvos, avaliação, nova tentativa, histórico de 48 h e regra de VPS inteira fora).
 - Medição sem cache da borda (`cache: 'no-store'`, sem seguir redirecionamento): uma página em cache não esconde queda da origem.
+- Lê também o campo `routines_late` do `/health` do portal (só verdadeiro, falso ou nulo). Rotina parada em 2 medições seguidas, ou 1 h sem resposta legível, gera um aviso; a volta também. O estado desse aviso é separado do da VPS. A queda do site continua sendo avisada pela VPS, que lê este histórico.
 - Portas TCP pelo `connect()` de `cloudflare:sockets` (o IP da VPS é da OVH, fora da Cloudflare).
 - O Worker não vê o certificado TLS (`tls_days` = null); a validade continua medida pelo runner do GitHub, que segue como **fonte secundária** no ramo `data`. O portal precisa ler essa coluna do runner antes de trocar a URL (pré-requisito P1 em `worker/PUBLICACAO.md`).
 - Estado (histórico de 48 h e estado do alerta) num único Durable Object com SQLite (`PROBE_STATE`, classe `ProbeState`), fortemente consistente e disponível no plano Free. O Workers KV, eventualmente consistente, poderia repetir um aviso. Nenhum acesso a buckets de release ou de backup.
