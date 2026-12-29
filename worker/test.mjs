@@ -228,21 +228,30 @@ assert.equal(JSON.parse(env.t.m.get('availability.json')).runs.length, 2, 'hist�
   assert.equal((await runProbe(e, { fetcher: healthy, now: () => (t += 600000), send: async (_u, p) => { got.push(p); return true; }, retryMs: 0 })).alert, null, 'sem falsa recuperação');
   assert.equal(got.length, 0);
 }
-// rotinas do portal: duas medições seguidas avisam uma vez, a volta avisa, o executor desligado não avisa
+// rotinas do portal: um aviso por problema, a volta avisa, e nada do que a VPS ou o portal já avisam
 {
   const e = mkEnv({ DISCORD_WEBHOOK_URL: 'https://x.invalid/hook' }); const got = []; let up = true;
   const post = async (_u, p) => { if (up) got.push(p.content); return up; };
-  const pass = async (body, n = 1, extra = {}) => { for (let i = 0; i < n; i++) await runProbe(e, { fetcher: async (x) => (typeof x === 'string' && x.endsWith('/health') ? { ms: 5, status: 200, body, ...extra } : healthy(x)), now: () => (t += 600000), send: post, retryMs: 0 }); };
-  await pass('{"status":"ok"}', 8); assert.equal(got.length, 0, 'portal sem o campo');
-  await pass('{"routines_late":null}', 8); assert.equal(got.length, 0, 'executor desligado');
-  await pass('{"routines_late":true}'); assert.equal(got.length, 0, 'uma medição não basta');
-  await pass('{"routines_late":false}'); await pass('{"routines_late":true}');
-  up = false; await pass('{"routines_late":true}'); up = true;
-  await pass('{"routines_late":true}', 3); assert.equal(got.length, 1, 'envio recusado repete; depois avisa uma vez');
-  await pass('{"routines_late":false}', 2); assert.equal(got.length, 2); assert.ok(got[1].includes('em dia'));
-  await pass('<html>', 5); assert.equal(got.length, 2);
-  await pass('', 1, { status: 503 }); assert.equal(got.length, 3, 'uma hora sem resposta legível avisa');
-  assert.equal(JSON.parse(e.t.m.get('availability.json')).runs.at(-1).routines_late, 'unknown');
+  const pass = async (health, n = 1, site = healthy) => { for (let i = 0; i < n; i++) await runProbe(e, { fetcher: async (x) => (typeof x === 'string' && x.endsWith('/health') ? { ms: 5, status: 200, ...health } : site(x)), now: () => (t += 600000), send: post, retryMs: 0, log: () => {} }); };
+  const body = (o) => ({ body: JSON.stringify(o) }); const ok = body({ routines_late: false }); const late = body({ routines_late: true });
+  const count = async (n, why) => assert.equal(got.length, n, why);
+  await pass(body({ status: 'ok' }), 8); await pass(body({ routines_late: null }), 8); await count(0, 'executor desligado');
+  await pass(late); await pass(ok); await pass(late); await count(0, 'uma medição não basta');
+  up = false; await pass(late); up = true; await pass(late, 3); await count(1, 'envio recusado repete; depois avisa uma vez');
+  await pass(ok, 2); await count(2); assert.ok(got[1].includes('em dia'));
+  await pass(body({ routines_late: true, routines_alerted: true }), 8); await pass(ok, 2); await count(2, 'o portal já avisou: silêncio');
+  await pass({ body: '<html>' }, 5); await count(2); await pass({ status: 503, body: '' }); await count(3); assert.ok(got[2].includes('sem resposta'));
+  await pass({ body: '<html>' }, 10); await count(3); await pass(ok); await count(4);
+  const siteDown = async (x) => (x === 'https://muoldverse.com/' ? { ms: 5, status: 502, body: '' } : healthy(x));
+  await pass({ status: 502, body: '' }, 12, siteDown); await pass(ok, 2); await count(4, 'site fora do ar: quem avisa é a VPS');
   assert.equal(e.t.m.has('alert-state.json'), false, 'o alerta da VPS não é tocado');
+  // teste controlado: identificado, com hora de fim, e a volta também sai identificada
+  for (const kind of ['late', 'unknown']) {
+    const before = got.length; e.ROUTINES_TEST = `${kind}@${new Date(t + 1500000).toISOString()}`;
+    await pass(ok, 5); await count(before + 2, kind); assert.ok(got.slice(before).every((m) => m.includes('TESTE CONTROLADO')));
+  }
+  const before = got.length;
+  for (const bad of ['late', 'late@2099-01-01T00:00:00Z', 'late@2020-01-01T00:00:00Z', 'x@y']) { e.ROUTINES_TEST = bad; await pass(ok, 3); }
+  await count(before, 'valor sem fim, vencido ou longo demais é ignorado');
 }
 console.log('worker tests OK');

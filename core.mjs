@@ -53,24 +53,43 @@ export async function measure(target, fetcher, retryMs = 3000) {
 }
 
 // ---- rotinas do portal (e-mails, votos, pagamentos, backup): o /health diz só se alguma parou, sem dizer qual.
+// Um dono por problema: site fora do ar é avisado pela VPS (publicar-estado.ps1); rotina parada, pelo próprio portal quando
+// ele consegue; daqui sai só o que ninguém mais avisaria (portal sem webhook, executor morto, /health ilegível com o site no ar).
 export const HEALTH_URL = 'https://muoldverse.com/health';
-/** @returns {true|false|null|'unknown'} null = executor desligado no portal; 'unknown' = sem resposta legível */
-export function routinesLate(r) {
-  if (!r || r.error || r.status !== 200 && r.status !== 206) return 'unknown';
+const ROUTINE_RUNS = { late: 2, unknown: 6 };   // medições seguidas: 20 min parada, 1 h sem resposta
+/** @returns {'late'|'told'|'ok'|'unknown'|null} told = parada, mas o portal já avisou; null = executor desligado no portal */
+export function routinesStatus(r, siteOk) {
+  if (!siteOk) return 'site_down';
+  if (!r || r.error || (r.status !== 200 && r.status !== 206)) return 'unknown';
   try {
-    const v = JSON.parse(r.body).routines_late;
-    return v === true || v === false ? v : null;
+    const h = JSON.parse(r.body);
+    if (h.routines_late === true) return h.routines_alerted === true ? 'told' : 'late';
+    return h.routines_late === false ? 'ok' : null;
   } catch { return 'unknown'; }
 }
 
-/** Duas medições seguidas com rotina parada, ou seis sem resposta (1 h), avisam uma vez; a volta também avisa. */
+/** Teste controlado: 'late@<fim ISO>' ou 'unknown@<fim ISO>', só por `--var` no deploy. Vale no máximo 1 h e se desliga sozinho. */
+export function routinesTest(value, now) {
+  const m = /^(late|unknown)@(\d{4}-\d\d-\d\dT[\d:.]+Z)$/.exec(String(value ?? ''));
+  const end = m ? Date.parse(m[2]) : NaN;
+  return end > now && end - now <= 3600000 ? m[1] : null;
+}
+
+/** Avisa uma vez por problema; a volta ao normal também avisa, e só depois de um aviso daqui. */
 export function decideRoutines(runs, state) {
-  const st = { late: Boolean(state?.late) };
-  const tail = (n) => runs.length >= n && runs.slice(-n).every((r) => r.routines_late === true || (n > 2 && r.routines_late === 'unknown'));
-  const last = runs[runs.length - 1]?.routines_late;
-  if (!st.late && (tail(2) || tail(6))) return { action: 'routines_late', state: { late: true } };
-  if (st.late && last === false) return { action: 'routines_ok', state: { late: false } };
-  return { action: null, state: st };
+  const last = runs[runs.length - 1] ?? {};
+  const open = state?.open ?? null; const test = Boolean(last.routines_test);
+  if (open) {
+    if (last.routines === 'ok') return { action: 'routines_ok', test: Boolean(state.test), state: { open: null } };
+    return { action: null, state };
+  }
+  for (const [kind, need] of Object.entries(ROUTINE_RUNS)) {
+    const n = test ? 2 : need;
+    if (runs.length >= n && runs.slice(-n).every((r) => r.routines === kind && Boolean(r.routines_test) === test)) {
+      return { action: `routines_${kind}`, test, state: { open: kind, test } };
+    }
+  }
+  return { action: null, state };
 }
 
 export function appendRun(history, run, keep = KEEP, intervalMinutes = 30) {
@@ -169,8 +188,9 @@ export function resolveTargets(raw, defaults = TARGETS) {
 
 export const MESSAGES = {
   down: (since) => `🔴 **VPS inacessível (medição externa)**\nA porta do jogo e o acesso à VPS não responderam em 2 medições seguidas (a partir de ${since}). Pode ser queda total da VPS ou da rede. Nenhuma ação automática foi feita.`,
-  routines_late: () => '🔴 **Rotinas do portal paradas (medição externa)**\nO portal informa que alguma rotina automática está sem sucesso no prazo, ou não responde sobre elas. Conferir o contêiner e o log no Railway. Nenhuma ação automática foi feita.',
-  routines_ok: () => '🟢 **Rotinas do portal em dia (medição externa)**\nTodas voltaram a terminar no prazo.',
+  routines_late: () => '🔴 **Rotinas do portal paradas (medição externa)**\nAlguma rotina automática do portal está sem sucesso no prazo, e o portal não conseguiu avisar. Conferir o contêiner e o log no Railway. Nenhuma ação automática foi feita.',
+  routines_unknown: () => '🟠 **Rotinas do portal sem resposta (medição externa)**\nO site está no ar, mas o portal não informa o estado das rotinas há cerca de 1 hora. Conferir o log no Railway. Nenhuma ação automática foi feita.',
+  routines_ok: () => '🟢 **Rotinas do portal em dia (medição externa)**\nO portal voltou a informar todas as rotinas no prazo.',
   recovered: () => '🟢 **VPS voltou a responder (medição externa)**\nA porta do jogo ou o acesso à VPS voltaram a responder.',
 };
 

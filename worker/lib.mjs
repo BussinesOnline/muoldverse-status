@@ -11,7 +11,7 @@
 // é ignorada e vale a lista padrão; só para teste local).
 // Rotas públicas (somente leitura, sem segredos): GET /availability.json
 // Este módulo só tem a lógica (testável em Node); o ponto de entrada do runtime é index.mjs.
-import { HEALTH_URL, routinesLate, decideRoutines, TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets, alertOwner, alertOwnerProblem, ALERT_OWNER_WORKER } from '../core.mjs';
+import { HEALTH_URL, routinesStatus, routinesTest, decideRoutines, TARGETS, TIMEOUT_MS, MAX_BODY, measure, appendRun, decide, MESSAGES, sendDiscord, resolveTargets, alertOwner, alertOwnerProblem, ALERT_OWNER_WORKER } from '../core.mjs';
 
 export const INTERVAL_MINUTES = 10;
 export const KEEP = 288;                       // 48 h a cada 10 min (mesma janela do runner)
@@ -94,9 +94,9 @@ export class ProbeStore {
   async setAlertState(state, key = STATE_KEY) { await this.storage.put(key, JSON.stringify(state)); }
 
   /** Apaga o estado se existir (sem gravação quando não há o que apagar). @returns {boolean} se havia estado */
-  async clearAlertState() {
-    if ((await this.storage.get(STATE_KEY)) === undefined) return false;
-    await this.storage.delete(STATE_KEY);
+  async clearAlertState(key = STATE_KEY) {
+    if ((await this.storage.get(key)) === undefined) return false;
+    await this.storage.delete(key);
     return true;
   }
 }
@@ -113,7 +113,7 @@ export function stateStub(env) {
  * contrária (gravar antes de enviar) poderia perder o aviso de queda, que é o pior caso para esta sonda.
  */
 export async function runProbe(env, deps = {}) {
-  const now = deps.now ?? (() => Date.now());
+  const at = (deps.now ?? Date.now)();            // uma hora só por rodada
   const fetcher = deps.fetcher ?? ((x) => (typeof x === 'object' ? tcpOnce(x, deps.connect) : httpOnce(x, deps.fetchImpl)));
   const send = deps.send ?? sendDiscord;
   const log = deps.log ?? ((m) => console.warn(m));
@@ -128,13 +128,16 @@ export async function runProbe(env, deps = {}) {
   const results = {};
   await Promise.all(targets.map(async (t) => { results[t.id] = await measure(t, fetcher, deps.retryMs ?? 3000); }));
   // depois dos alvos, para não passar de 6 conexões ao mesmo tempo
-  const late = routinesLate(await fetcher(HEALTH_URL));
-  const out = await store.append({ at: new Date(now()).toISOString(), source: 'cloudflare-worker', results, routines_late: late }, KEEP, INTERVAL_MINUTES);
+  const siteOk = results.site?.ok !== false;
+  const test = siteOk ? routinesTest(env.ROUTINES_TEST, at) : null;
+  if (test) log(`ROUTINES_TEST ativa: rotinas simuladas como "${test}"`);
+  const routinesRun = { routines: test ?? routinesStatus(siteOk ? await fetcher(HEALTH_URL) : null, siteOk), ...(test ? { routines_test: true } : {}) };
+  const out = await store.append({ at: new Date(at).toISOString(), source: 'cloudflare-worker', results, ...routinesRun }, KEEP, INTERVAL_MINUTES);
 
-  let alert = null;
+  let alert = null; let routinesAlert = null;
   if (owner && env.DISCORD_WEBHOOK_URL) {
     const state = (await store.alertState()) ?? {};
-    const { action, state: next } = decide(out, state, now());
+    const { action, state: next } = decide(out, state, at);
     if (action) {
       const ok = await send(env.DISCORD_WEBHOOK_URL, { content: action === 'down' ? MESSAGES.down(next.since) : MESSAGES.recovered(), allowed_mentions: { parse: [] } });
       alert = ok ? action : action + ':falhou';
@@ -143,15 +146,18 @@ export async function runProbe(env, deps = {}) {
       if (ok) await store.setAlertState(next);
     }
     const routines = decideRoutines(out.runs, await store.alertState(ROUTINES_KEY));
-    if (routines.action && await send(env.DISCORD_WEBHOOK_URL, { content: MESSAGES[routines.action](), allowed_mentions: { parse: [] } })) {
-      await store.setAlertState(routines.state, ROUTINES_KEY);
+    if (routines.action) {
+      const ok = await send(env.DISCORD_WEBHOOK_URL, { content: (routines.test ? '🧪 **TESTE CONTROLADO, nada está parado.**\n' : '') + MESSAGES[routines.action](), allowed_mentions: { parse: [] } });
+      routinesAlert = ok ? routines.action : routines.action + ':falhou';
+      if (ok) await store.setAlertState(routines.state, ROUTINES_KEY);
     }
   } else {
     if (!owner && env.DISCORD_WEBHOOK_URL) log('ALERT_OWNER=github: o Worker não envia aviso; remova o segredo com `npx wrangler@4 secret delete DISCORD_WEBHOOK_URL`');
     // Sem a posse do alerta (ou sem o segredo), o Worker descarta o estado para não agir sobre um "VPS fora" antigo quando voltar a ser o dono.
     await store.clearAlertState();
+    await store.clearAlertState(ROUTINES_KEY);
   }
-  return { out, alert };
+  return { out, alert, routinesAlert };
 }
 
 export async function handleRequest(request, env, store = undefined) {

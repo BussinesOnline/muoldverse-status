@@ -9,14 +9,14 @@ export class ProbeState extends DurableObject {
   append(run, keep, intervalMinutes) { return this.store.append(run, keep, intervalMinutes); }
   alertState(key) { return this.store.alertState(key); }
   setAlertState(state, key) { return this.store.setAlertState(state, key); }
-  clearAlertState() { return this.store.clearAlertState(); }
+  clearAlertState(key) { return this.store.clearAlertState(key); }
 }
 
 export default {
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(runProbe(env).then(({ out, alert }) => {
+    ctx.waitUntil(runProbe(env).then(({ out, alert, routinesAlert }) => {
       const last = out.runs[out.runs.length - 1];
-      console.log(JSON.stringify({ at: last.at, ok: Object.fromEntries(Object.entries(last.results).map(([k, r]) => [k, r.ok])), alert }));
+      console.log(JSON.stringify({ at: last.at, ok: Object.fromEntries(Object.entries(last.results).map(([k, r]) => [k, r.ok])), alert, routines: last.routines, routinesAlert }));
     }));
   },
   fetch: (request, env) => handleRequest(request, env),

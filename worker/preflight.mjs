@@ -77,6 +77,7 @@ export function checkConfig(tomlText, trackedFiles = [], otherConfigsPresent = [
   const live = tomlText.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
   if (live.includes('DISCORD_WEBHOOK_URL')) problems.push('wrangler.toml: DISCORD_WEBHOOK_URL não pode estar em arquivo; use `npx wrangler@4 secret put DISCORD_WEBHOOK_URL`.');
   if (live.includes('PROBE_TARGETS')) problems.push('wrangler.toml: PROBE_TARGETS é só para teste local (.dev.vars); produção mede os alvos padrão.');
+  if (live.includes('ROUTINES_TEST')) problems.push('wrangler.toml: ROUTINES_TEST é só para teste controlado, por `--var` e com hora de fim.');
   if (entries.some((e) => e.table.startsWith('env.')) || live.includes('[env.')) problems.push('wrangler.toml: ambientes [env.*] não fazem parte desta publicação; o preflight só valida a configuração principal.');
   for (const f of trackedFiles) if (isLocalValuesFile(path.basename(f))) problems.push(`git: ${f} está versionado; ele guarda valores locais e não pode ir para o repositório.`);
   return problems;
